@@ -10,6 +10,7 @@ import { requireAuth } from '../../middleware/require-auth.js';
 import { toPublicUser } from '../users/user.dto.js';
 import { authenticateUser, registerUser } from './auth.service.js';
 import { loginSchema, registerSchema } from './auth.schemas.js';
+import { rateLimit } from '../security/rate-limit.js';
 
 const parseBody = (schema, body) => {
   const result = schema.safeParse(body);
@@ -29,7 +30,7 @@ const establishSession = async (request, user) => {
 
 export const authRouter = Router();
 
-authRouter.post('/register', async (request, response) => {
+authRouter.post('/register', rateLimit('auth', 'ip'), async (request, response) => {
   const input = parseBody(registerSchema, request.body);
   const user = await registerUser(input);
   await establishSession(request, user);
@@ -37,7 +38,7 @@ authRouter.post('/register', async (request, response) => {
   response.status(201).json({ data: { user: toPublicUser(user) } });
 });
 
-authRouter.post('/login', async (request, response) => {
+authRouter.post('/login', rateLimit('auth', 'ip'), async (request, response) => {
   const input = parseBody(loginSchema, request.body);
   const user = await authenticateUser(input);
   await establishSession(request, user);

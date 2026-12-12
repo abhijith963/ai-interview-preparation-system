@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { AppError } from '../../lib/app-error.js';
 import { requireAuth } from '../../middleware/require-auth.js';
+import { rateLimit } from '../security/rate-limit.js';
 import { toResumeDto } from './resume.dto.js';
 import { validateResumeFile } from './resume-file.js';
 import {
@@ -58,7 +59,7 @@ export const createResumeRouter = ({ maximumFileSizeBytes }) => {
     });
   });
 
-  router.post('/', upload.single('resume'), async (request, response) => {
+  router.post('/', rateLimit('resume', 'user'), upload.single('resume'), async (request, response) => {
     const { mimeType } = validateResumeFile(request.file);
     if (request.file.size > maximumFileSizeBytes) {
       throw new AppError(413, 'RESUME_TOO_LARGE', 'Resume files must be 5 MB or smaller.');

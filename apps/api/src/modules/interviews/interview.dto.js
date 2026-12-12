@@ -1,4 +1,5 @@
 import { SCORING_CONFIG } from '@ai-interview/shared';
+import { summarizeVideoMetrics } from './video-metrics.js';
 
 const toId = (value) => value?.toString();
 
@@ -13,11 +14,26 @@ export const toPublicQuestion = (item) =>
         primarySkillId: item.primarySkillId,
         questionText: item.questionText,
         questionType: item.questionType,
+        roundType: item.roundType ?? 'TECHNICAL',
         secondarySkillIds: item.secondarySkillIds,
       }
     : null;
 
 export const toPublicEvaluation = (item) => {
+  if (item?.starEvaluation) {
+    const star = item.starEvaluation;
+    return {
+      kind: 'STAR',
+      questionId: toId(item._id),
+      questionPosition: item.position,
+      roundType: item.roundType,
+      questionRelevance: star.questionRelevance ? { status: star.questionRelevance.status, explanation: star.questionRelevance.explanation } : null,
+      star: Object.fromEntries(['situation', 'task', 'action', 'result'].map((key) => [key, { status: star[key].status, evidenceQuote: star[key].evidenceQuote, improvement: star[key].improvement }])),
+      overallAdvice: star.overallAdvice,
+      voiceMetrics: item.answer?.voiceMetrics ?? null,
+      videoMetrics: item.answer?.videoMetrics ?? null,
+    };
+  }
   if (!item?.evaluation) return null;
   const evaluation = item.evaluation;
   const dimensionScores = Object.fromEntries(
@@ -50,14 +66,19 @@ export const toPublicEvaluation = (item) => {
     },
     strengths: evaluation.strengths,
     voiceMetrics: item.answer?.voiceMetrics ?? null,
+    videoMetrics: item.answer?.videoMetrics ?? null,
   };
 };
 
 export const toSessionSummary = (interview) => ({
-  answeredCount: interview.items.filter(({ evaluation }) => evaluation).length,
+  answeredCount: interview.items.filter(({ evaluation, starEvaluation }) => evaluation || starEvaluation).length,
+  conversationEnabled: interview.conversationEnabled ?? false,
   currentDifficulty: interview.currentDifficulty,
   id: toId(interview._id),
+  language: interview.language ?? 'en',
   mode: interview.mode ?? 'TEXT',
+  roundPack: interview.roundPack ?? 'TECHNICAL',
+  practiceStyle: interview.practiceStyle ?? 'NEUTRAL',
   questionCount: interview.questionCount,
   role: {
     domain: interview.roleDomain,
@@ -74,7 +95,7 @@ const getCurrentQuestion = (interview) => {
 };
 
 const getLastEvaluatedItem = (interview) =>
-  [...interview.items].reverse().find(({ evaluation }) => evaluation) ?? null;
+  [...interview.items].reverse().find(({ evaluation, starEvaluation }) => evaluation || starEvaluation) ?? null;
 
 export const toSessionView = (interview) => ({
   currentQuestion: toPublicQuestion(getCurrentQuestion(interview)),
@@ -110,8 +131,12 @@ export const toInterviewReport = (interview) => ({
     evaluation: toPublicEvaluation(item),
     question: toPublicQuestion(item),
     voiceMetrics: item.answer?.voiceMetrics ?? null,
+    videoMetrics: item.answer?.videoMetrics ?? null,
   })),
   mode: interview.mode ?? 'TEXT',
+  language: interview.language ?? 'en',
+  roundPack: interview.roundPack ?? 'TECHNICAL',
+  practiceStyle: interview.practiceStyle ?? 'NEUTRAL',
   result: interview.result,
   role: {
     domain: interview.roleDomain,
@@ -122,4 +147,5 @@ export const toInterviewReport = (interview) => ({
   startedAt: interview.startedAt,
   status: interview.status,
   useResume: interview.useResume,
+  videoSummary: summarizeVideoMetrics(interview.items),
 });

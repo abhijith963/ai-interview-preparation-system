@@ -128,7 +128,7 @@ export const calculateSessionResult = (items, { isComplete }) => {
   const answerScores = evaluatedItems.map(({ evaluation }) => evaluation.answerScore);
   const overallSessionScore = answerScores.length
     ? Math.round(answerScores.reduce((sum, score) => sum + score, 0) / answerScores.length)
-    : 0;
+    : items.some((item) => item.roundType && item.roundType !== 'TECHNICAL') ? null : 0;
   const dimensionBreakdown = Object.fromEntries(
     SCORING_CONFIG.dimensions.map(({ id }) => {
       const rawAverage = evaluatedItems.length
@@ -154,7 +154,8 @@ export const calculateSessionResult = (items, { isComplete }) => {
         ...evaluation.improvementAdvice,
       ]),
     ).slice(0, 10),
-    completedQuestionCount: evaluatedItems.length,
+    completedQuestionCount: items.filter(({ evaluation, starEvaluation }) => evaluation || starEvaluation).length,
+    technicalQuestionCount: evaluatedItems.length,
     dimensionBreakdown,
     generatedAt: new Date(),
     isComplete,

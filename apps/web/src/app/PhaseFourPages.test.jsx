@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -105,8 +105,8 @@ const dashboardData = (roleId = 'backend-developer') => {
       skills,
     },
     performanceTrend: [
-      { completedAt: '2026-08-20T10:00:00.000Z', score: 62, sessionId: 'session-1' },
-      { completedAt: '2026-08-21T10:00:00.000Z', score: 74, sessionId: 'session-2' },
+      { completedAt: '2026-08-20T10:00:00.000Z', mode: 'TEXT', score: 62, sessionId: 'session-1' },
+      { completedAt: '2026-08-21T10:00:00.000Z', mode: 'VOICE', score: 74, sessionId: 'session-2' },
     ],
     readiness: {
       components: {
@@ -161,6 +161,51 @@ afterEach(() => {
 });
 
 describe('Phase 4 dashboard and history', () => {
+  it('identifies camera observations from an interview ended early', async () => {
+    const data = dashboardData();
+    data.videoTrend = [{ id: 'early-video', completedAt: '2026-08-21T10:00:00.000Z', status: 'ENDED_EARLY', mode: 'VIDEO', roundPack: 'BEHAVIORAL', summary: { answerCount: 1, sampleCount: 4, motionLevel: 0.2, faceSampleCount: 4, faceVisibleCount: 3, analysisDurationMs: 5000, durationAnswerCount: 1 } }];
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const req = requestDetails(input, options);
+      if (req.path === '/me') return response({ user: testUser });
+      if (req.path === '/dashboard') return response(data);
+      throw new Error(`Unexpected request: ${req.method} ${req.path}`);
+    }));
+    renderAt('/dashboard');
+    const heading = await screen.findByRole('heading', { name: 'Camera practice history' });
+    const section = heading.closest('section');
+    expect(within(section).getByText(/ended early/)).toHaveTextContent('1 analyzed answer turns');
+    expect(within(section).getByText(/face visible 75%/)).toBeInTheDocument();
+  });
+  it('explains when recent sessions have no voice or STAR observations', async () => {
+    const data = { ...dashboardData(), practiceTrend: [] };
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const req = requestDetails(input, options);
+      if (req.path === '/me') return response({ user: testUser });
+      if (req.path === '/dashboard') return response(data);
+      throw new Error(`Unexpected request: ${req.method} ${req.path}`);
+    }));
+    renderAt('/dashboard');
+    expect(await screen.findByText('No voice observations in those recent sessions.')).toBeInTheDocument();
+    expect(screen.getByText('No STAR feedback in those recent sessions.')).toBeInTheDocument();
+    expect(screen.getAllByText(/latest 30 completed or ended-early sessions/)).toHaveLength(2);
+  });
+  it('shows separate voice and STAR practice histories with explicit coverage', async () => {
+    const data = dashboardData();
+    data.practiceTrend = [{ id: 'practice-1', completedAt: '2026-08-21T10:00:00.000Z', status: 'ENDED_EARLY', mode: 'VOICE', roundPack: 'BEHAVIORAL', voice: { recordedTurns: 2, speakingPaceWpm: 100, wordCount: 80, fillerCount: null, paceRangeWpm: { min: 70, max: 120 } }, star: { answerCount: 1, dimensions: Object.fromEntries(['situation', 'task', 'action', 'result'].map((key) => [key, { PRESENT: 1, PARTIAL: 0, NOT_FOUND: 0, UNAVAILABLE: 0 }])) } }];
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const req = requestDetails(input, options);
+      if (req.path === '/me') return response({ user: testUser });
+      if (req.path === '/dashboard') return response(data);
+      throw new Error(`Unexpected request: ${req.method} ${req.path}`);
+    }));
+    renderAt('/dashboard');
+    expect(await screen.findByRole('heading', { name: 'Voice practice history' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'STAR practice history' })).toBeInTheDocument();
+    expect(screen.getByText(/filler count unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/pace range 70–120 wpm/)).toBeInTheDocument();
+    expect(screen.getByText(/situation: 1 identified/)).toBeInTheDocument();
+    expect(screen.getByText(/not personality or a behavioral score/)).toBeInTheDocument();
+  });
   it('renders readiness, competency, recommendations, charts, and readable chart alternatives', async () => {
     const fetchMock = vi.fn(async (input, options) => {
       const request = requestDetails(input, options);
@@ -185,6 +230,27 @@ describe('Phase 4 dashboard and history', () => {
       screen.getByText('Practice Data Modeling in your next Backend Developer interview.'),
     ).toBeInTheDocument();
     expect(document.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('filters the recent performance window by mode without changing readiness', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const req = requestDetails(input, options);
+      if (req.path === '/me') return response({ user: testUser });
+      if (req.path === '/dashboard') return response(dashboardData(req.roleId));
+      throw new Error(`Unexpected request: ${req.method} ${req.path}`);
+    }));
+    const browser = userEvent.setup();
+    renderAt('/dashboard');
+    await screen.findByText('61%');
+    const list = screen.getByRole('list', { name: 'Recent performance scores' });
+    expect(within(list).getByText('62/100')).toBeInTheDocument();
+    expect(within(list).getByText('74/100')).toBeInTheDocument();
+    await browser.selectOptions(screen.getByLabelText('Performance mode'), 'VOICE');
+    expect(within(list).queryByText('62/100')).not.toBeInTheDocument();
+    expect(within(list).getByText('74/100')).toBeInTheDocument();
+    expect(screen.getByText('61%')).toBeInTheDocument();
+    await browser.selectOptions(screen.getByLabelText('Performance mode'), 'VIDEO');
+    expect(screen.getByText(/no completed technical sessions in the recent window match this mode/i)).toBeInTheDocument();
   });
 
   it('changes only the dashboard role view and explains that the saved target is unchanged', async () => {
@@ -239,17 +305,19 @@ describe('Phase 4 dashboard and history', () => {
       status: 'AWAITING_ANSWER',
     };
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    let deleted = false;
     const fetchMock = vi.fn(async (input, options) => {
       const request = requestDetails(input, options);
       if (request.path === '/me') return response({ user: testUser });
       if (request.path === '/interviews' && request.method === 'GET') {
         return response({
-          items: [completed, incomplete],
-          pagination: { page: 1, pageSize: 20, totalItems: 2, totalPages: 1 },
+          items: deleted ? [incomplete] : [completed, incomplete],
+          pagination: { page: 1, pageSize: 20, totalItems: deleted ? 1 : 2, totalPages: 1 },
         });
       }
       if (request.path === '/interviews/completed-1' && request.method === 'DELETE') {
         expect(JSON.parse(options.body)).toEqual({ confirmation: 'DELETE' });
+        deleted = true;
         return response({
           deletedInterviewId: 'completed-1',
           recalculated: true,
@@ -279,5 +347,73 @@ describe('Phase 4 dashboard and history', () => {
     await waitFor(() => {
       expect(screen.queryByText('Session score 82/100')).not.toBeInTheDocument();
     });
+  });
+
+  it('returns to the previous history page after deleting the last interview on the final page', async () => {
+    const item = (id) => ({ id, answeredCount: 10, canOpenResult: true, completedAt: '2026-08-21T10:00:00.000Z', questionCount: 10, role: { id: 'backend-developer', label: 'Backend Developer' }, score: id === 'last' ? 82 : 76, status: 'COMPLETED' });
+    let deleted = false;
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const { path, method } = requestDetails(input, options);
+      const page = Number(new URL(input).searchParams.get('page'));
+      if (path === '/me') return response({ user: testUser });
+      if (path === '/interviews' && method === 'GET') return response({ items: page === 2 ? [item('last')] : [item('first')], pagination: { page, pageSize: 20, totalItems: deleted ? 20 : 21, totalPages: deleted ? 1 : 2 } });
+      if (path === '/interviews/last' && method === 'DELETE') { deleted = true; return response({ recalculated: false }); }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    }));
+    const browser = userEvent.setup();
+    renderAt('/history');
+    await browser.click(await screen.findByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Session score 82/100')).toBeInTheDocument();
+    await browser.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Session score 76/100')).toBeInTheDocument();
+    expect(screen.queryByText('No interviews yet')).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Interview history pages' })).not.toBeInTheDocument();
+  });
+
+  it('reloads the current page after deletion so previously hidden interviews fill it', async () => {
+    const item = (id, score) => ({ id, answeredCount: 10, canOpenResult: true, completedAt: '2026-08-21T10:00:00.000Z', questionCount: 10, role: { id: 'backend-developer', label: 'Backend Developer' }, score, status: 'COMPLETED' });
+    let deleted = false;
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const { path, method } = requestDetails(input, options);
+      if (path === '/me') return response({ user: testUser });
+      if (path === '/interviews' && method === 'GET') return response({ items: deleted ? [item('previously-hidden', 93)] : [item('first', 82)], pagination: { page: 1, pageSize: 20, totalItems: deleted ? 20 : 21, totalPages: deleted ? 1 : 2 } });
+      if (path === '/interviews/first' && method === 'DELETE') { deleted = true; return response({ recalculated: false }); }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    }));
+    const browser = userEvent.setup();
+    renderAt('/history');
+    expect(await screen.findByText('Session score 82/100')).toBeInTheDocument();
+    await browser.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Session score 93/100')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Interview history pages' })).not.toBeInTheDocument();
+  });
+
+  it('hides stale history and offers a retry when refresh fails after deletion', async () => {
+    const item = { id: 'deleted', answeredCount: 10, canOpenResult: true, completedAt: '2026-08-21T10:00:00.000Z', questionCount: 10, role: { id: 'backend-developer', label: 'Backend Developer' }, score: 82, status: 'COMPLETED' };
+    let historyRequests = 0;
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('fetch', vi.fn(async (input, options) => {
+      const { path, method } = requestDetails(input, options);
+      if (path === '/me') return response({ user: testUser });
+      if (path === '/interviews' && method === 'GET') {
+        historyRequests += 1;
+        if (historyRequests === 2) return response({ message: 'History temporarily unavailable.' }, 503);
+        return response({ items: historyRequests === 1 ? [item] : [], pagination: { page: 1, pageSize: 20, totalItems: historyRequests === 1 ? 1 : 0, totalPages: 1 } });
+      }
+      if (path === '/interviews/deleted' && method === 'DELETE') return response({ recalculated: false });
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    }));
+    const browser = userEvent.setup();
+    renderAt('/history');
+    expect(await screen.findByText('Session score 82/100')).toBeInTheDocument();
+    await browser.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('History temporarily unavailable.')).toBeInTheDocument();
+    expect(screen.getByText('Interview deleted.')).toBeInTheDocument();
+    expect(screen.queryByText('Session score 82/100')).not.toBeInTheDocument();
+    await browser.click(screen.getByRole('button', { name: 'Retry loading history' }));
+    expect(await screen.findByText('No interviews yet')).toBeInTheDocument();
+    expect(screen.queryByText('History temporarily unavailable.')).not.toBeInTheDocument();
   });
 });

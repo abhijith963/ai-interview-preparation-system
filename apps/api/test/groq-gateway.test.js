@@ -6,6 +6,7 @@ import {
   GroqGatewayError,
 } from '../src/modules/interviews/groq.ai.js';
 import { evaluationOutputSchema } from '../src/modules/interviews/interview.ai-schemas.js';
+import { createGroqClient } from '../src/lib/groq.js';
 
 const createGateway = ({ complete = async () => ({ choices: [] }), transcribe }) =>
   createGroqAiGateway({
@@ -17,6 +18,38 @@ const createGateway = ({ complete = async () => ({ choices: [] }), transcribe })
     model: 'llama-test',
     transcriptionModel: 'whisper-test',
   });
+
+test('provider rate limiting is not immediately retried or multiplied by SDK retries', async () => {
+  let calls = 0;
+  const client = { chat: { completions: { create: async () => { calls += 1; throw Object.assign(new Error('provider detail'), { status: 429 }); } } } };
+  const gateway = createGroqAiGateway({ client, maximumRetries: 1, model: 'test' });
+  await assert.rejects(gateway.generateQuestion({ role: { id: 'backend-developer' } }), { code: 'AI_RATE_LIMITED' });
+  assert.equal(calls, 1);
+  assert.equal(createGroqClient({ apiKey: 'test-key', timeoutMs: 1000 }).maxRetries, 0);
+});
+
+test('provider retry guidance accepts only a bounded numeric header and never leaks provider text', async () => {
+  for (const [value, expected] of [['2.2', 3], ['86400', 86400], ['0', null], ['99999999999', null], ['1e3', null], ['private-provider-detail', null], [null, null]]) {
+    const headers = new Headers();
+    if (value !== null) headers.set('retry-after', value);
+    const gateway = createGateway({ complete: async () => { throw Object.assign(new Error('private provider detail'), { status: 429, headers }); } });
+    await assert.rejects(gateway.generateQuestion({}), (error) => {
+      assert.equal(error.code, 'AI_RATE_LIMITED');
+      assert.equal(error.retryAfterSeconds, expected);
+      assert.equal(error.message.includes('private'), false);
+      return true;
+    });
+  }
+});
+
+test('provider authorization failure is classified without exposing provider details', async () => {
+  const gateway = createGateway({ transcribe: async () => { throw Object.assign(new Error('private provider content'), { status: 403 }); } });
+  await assert.rejects(gateway.transcribeAudio({ buffer: Buffer.from('audio'), filename: 'test.webm', mimeType: 'audio/webm' }), (error) => {
+    assert.equal(error.code, 'AI_ACCESS_DENIED');
+    assert.equal(error.message.includes('private provider content'), false);
+    return true;
+  });
+});
 
 test('Groq gateway uploads browser audio with the configured transcription model', async () => {
   const calls = [];
@@ -39,6 +72,21 @@ test('Groq gateway uploads browser audio with the configured transcription model
   assert.equal(calls[0].file.type, 'audio/webm');
 });
 
+test('opt-in transcription diagnostics request verbose metadata without exposing segment text or raw values', async () => {
+  let input;
+  const gateway = createGateway({ transcribe: async (request) => { input = request; return { text: '  Review this answer. ', segments: [{ avg_logprob: -0.2, text: 'private segment' }, { avg_logprob: -1.5 }] }; } });
+  const result = await gateway.transcribeAudio({ buffer: Buffer.from('audio'), filename: 'sample.webm', mimeType: 'audio/webm', language: 'en', includeDiagnostics: true });
+  assert.equal(input.response_format, 'verbose_json');
+  assert.deepEqual(result, { transcript: 'Review this answer.', diagnostics: { version: 'whisper-logprob-review-v1', segmentCount: 2, lowLikelihoodSegments: 1 } });
+  assert.equal(JSON.stringify(result).includes('private segment'), false);
+});
+
+test('an opted-in transcription remains usable if provider segment metadata is absent', async () => {
+  const gateway = createGateway({ transcribe: async () => ({ text: ' Usable transcript. ' }) });
+  const result = await gateway.transcribeAudio({ buffer: Buffer.from('audio'), filename: 'sample.webm', mimeType: 'audio/webm', includeDiagnostics: true });
+  assert.deepEqual(result, { transcript: 'Usable transcript.', diagnostics: null });
+});
+
 test('Groq gateway rejects a transcription response without detected speech', async () => {
   const gateway = createGateway({ transcribe: async () => ({ text: '   ' }) });
 
@@ -51,6 +99,14 @@ test('Groq gateway rejects a transcription response without detected speech', as
     (error) =>
       error instanceof GroqGatewayError && error.code === 'AI_OUTPUT_INVALID',
   );
+});
+
+test('Groq transcription receives the selected interview language', async () => {
+  let call;
+  const gateway = createGateway({ transcribe: async (input) => { call = input; return { text: 'एक उत्तर' }; } });
+  const result = await gateway.transcribeAudio({ buffer: Buffer.from('audio'), filename: 'sample.webm', mimeType: 'audio/webm', language: 'hi' });
+  assert.equal(result, 'एक उत्तर');
+  assert.equal(call.language, 'hi');
 });
 
 test('Groq gateway sends strict JSON-schema requests and validates the response', async () => {
@@ -104,6 +160,24 @@ test('Groq gateway maps malformed structured output to a safe error code', async
     gateway.generateQuestion({ role: { id: 'backend-developer' } }),
     (error) => error instanceof GroqGatewayError && error.code === 'AI_OUTPUT_INVALID',
   );
+});
+
+test('provider schema validation failures are reported as invalid AI output without leaking generated data', async () => {
+  const gateway = createGateway({ complete: async () => { throw Object.assign(new Error('private generated text'), { status: 400, error: { code: 'json_validate_failed' } }); } });
+  await assert.rejects(gateway.generateQuestion({}), (error) => error.code === 'AI_OUTPUT_INVALID' && !error.message.includes('private generated text'));
+});
+
+test('interviewer turn gateway requests a separate strict decision schema', async () => {
+  const calls = [];
+  const gateway = createGateway({ complete: async (input) => {
+    calls.push(input);
+    return { choices: [{ message: { content: JSON.stringify({ decision: 'CLARIFY', interviewerText: 'Could you give one example?' }) } }] };
+  } });
+  const result = await gateway.generateInterviewerTurn({ questionText: 'Explain validation.', answerText: 'I validate inputs.' });
+  assert.equal(result.decision, 'CLARIFY');
+  assert.equal(calls[0].response_format.json_schema.name, 'interviewer_turn');
+  assert.equal(calls[0].response_format.json_schema.strict, true);
+  assert.ok(calls[0].messages[1].content.includes('<UNTRUSTED_CONTEXT>'));
 });
 
 test('the evaluation contract rejects a provider refusal to score a non-empty answer', () => {

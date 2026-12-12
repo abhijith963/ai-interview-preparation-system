@@ -3,6 +3,11 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { VideoAnswerPanel } from '../features/interview-media/VideoAnswerPanel.jsx';
 import { VoiceAnswerPanel } from '../features/interview-media/VoiceAnswerPanel.jsx';
+import { CameraMetrics } from '../features/interview-media/CameraMetrics.jsx';
+import { QuietGapMetrics } from '../features/interview-media/QuietGapMetrics.jsx';
+import { QuestionAudio } from '../features/interview-media/QuestionAudio.jsx';
+import { ConversationPanel } from '../features/interview-conversation/ConversationPanel.jsx';
+import { StarFeedback } from '../features/interview-rounds/StarFeedback.jsx';
 import {
   speakInterviewQuestion,
   stopInterviewSpeech,
@@ -30,12 +35,24 @@ export function LiveInterviewPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isMediaBusy, setIsMediaBusy] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [supportsQuietAnalysis, setSupportsQuietAnalysis] = useState(false);
+  const [supportsTranscriptionDiagnostics, setSupportsTranscriptionDiagnostics] = useState(false);
+  const [supportsConversationStream, setSupportsConversationStream] = useState(false);
   const [view, setView] = useState(null);
   const durationMs = useRef(0);
+  const answerSource = useRef('TYPED');
+  const videoMetrics = useRef(null);
+  const quietMetrics = useRef(null);
   const spokenQuestionId = useRef(null);
   const submission = useRef({ key: null, questionId: null });
   const { interviewId } = useParams();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/interviews/capabilities').then((data) => { if (active) { setSupportsQuietAnalysis(data.quietGapAnalysis === true); setSupportsTranscriptionDiagnostics(data.transcriptionDiagnostics === true); setSupportsConversationStream(data.conversationTurnStream === true); } }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const loadSession = useCallback(async () => {
     try {
@@ -87,6 +104,18 @@ export function LiveInterviewPage() {
     setError('');
   };
 
+  const handleTranscriptChange = (text, elapsed, source) => {
+    setAnswerText(text);
+    if (source === 'VOICE_TRANSCRIPT') {
+      answerSource.current = source;
+      durationMs.current = elapsed;
+    } else if (!text) {
+      answerSource.current = 'TYPED';
+      durationMs.current = 0;
+      quietMetrics.current = null;
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     const trimmedAnswer = answerText.trim();
@@ -109,13 +138,15 @@ export function LiveInterviewPage() {
       const data = await apiRequest(`/interviews/${interviewId}/answers`, {
         body: {
           answerText: trimmedAnswer,
-          durationMs: ['VOICE', 'VIDEO'].includes(view.session.mode)
+          durationMs: answerSource.current === 'VOICE_TRANSCRIPT'
             ? durationMs.current
             : undefined,
           questionId: question.id,
-          source: ['VOICE', 'VIDEO'].includes(view.session.mode)
-            ? 'VOICE_TRANSCRIPT'
-            : 'TYPED',
+          source: answerSource.current,
+          quietMetrics: answerSource.current === 'VOICE_TRANSCRIPT' ? quietMetrics.current ?? undefined : undefined,
+          quietAnalysisConsent: answerSource.current === 'VOICE_TRANSCRIPT' && quietMetrics.current ? true : undefined,
+          videoMetrics: isVideo ? videoMetrics.current ?? undefined : undefined,
+          videoAnalysisConsent: isVideo && videoMetrics.current ? true : undefined,
         },
         headers: { 'Idempotency-Key': submission.current.key },
         method: 'POST',
@@ -159,6 +190,9 @@ export function LiveInterviewPage() {
     setAnswerText('');
     setFeedback(null);
     durationMs.current = 0;
+    answerSource.current = 'TYPED';
+    videoMetrics.current = null;
+    quietMetrics.current = null;
     submission.current = { key: null, questionId: null };
   };
 
@@ -187,9 +221,9 @@ export function LiveInterviewPage() {
     if ((!isVoice && !isVideo) || !currentQuestion || feedback || view?.error) return;
     if (spokenQuestionId.current === currentQuestion.id) return;
     spokenQuestionId.current = currentQuestion.id;
-    speakInterviewQuestion(currentQuestion.questionText);
+    speakInterviewQuestion(currentQuestion.questionText, undefined, session?.language ?? 'en');
     return () => stopInterviewSpeech();
-  }, [currentQuestion, feedback, isVoice, isVideo, view?.error]);
+  }, [currentQuestion, feedback, isVoice, isVideo, session?.language, view?.error]);
 
   if (isLoading) return <LoadingPanel label="Restoring your interview…" />;
   if (!view) {
@@ -203,6 +237,7 @@ export function LiveInterviewPage() {
           <p className="eyebrow">
             Live interview · {session.role.label}
             {isVoice ? ' · Voice' : isVideo ? ' · Video' : ' · Text'}
+            {session.language === 'hi' ? ' · Hindi' : ''}
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
             Question {currentQuestion?.position ?? session.answeredCount} of {session.questionCount}
@@ -210,7 +245,7 @@ export function LiveInterviewPage() {
         </div>
         <div className="flex items-center gap-3">
           <span className="status-pill bg-indigo-100 text-indigo-800">
-            {currentQuestion?.difficulty ?? session.currentDifficulty}
+              {currentQuestion?.questionType === 'BEHAVIORAL' ? 'STAR practice' : currentQuestion?.difficulty ?? session.currentDifficulty}
           </span>
           <span className="text-sm text-slate-500">{session.answeredCount} evaluated</span>
         </div>
@@ -250,7 +285,18 @@ export function LiveInterviewPage() {
         </section>
       ) : null}
 
-      {feedback ? (
+      {feedback ? feedback.kind === 'STAR' ? (
+        <section className="card" aria-labelledby="star-feedback-title">
+          <p className="eyebrow">Behavioral answer feedback</p>
+          <h2 className="mt-2 mb-5 text-2xl font-semibold text-slate-950" id="star-feedback-title">Your STAR feedback</h2>
+          <StarFeedback evaluation={feedback} language={session.language ?? 'en'} />
+          {feedback.voiceMetrics ? <p className="mt-4 text-sm text-slate-600">Voice: {feedback.voiceMetrics.speakingPaceWpm ?? '—'} wpm · {feedback.voiceMetrics.wordCount} words · {feedback.voiceMetrics.fillerCount ?? '—'} fillers</p> : null}
+          <QuietGapMetrics metrics={feedback.voiceMetrics?.quietGap} />
+          {feedback.videoMetrics ? <div className="mt-4"><CameraMetrics metrics={feedback.videoMetrics} /></div> : null}
+          {feedback.conversationTurns?.some((turn) => turn.voiceMetrics || turn.videoMetrics) ? <div className="mt-5 space-y-3"><h3 className="font-semibold">Communication by conversation turn</h3>{feedback.conversationTurns.map((turn, index) => turn.voiceMetrics || turn.videoMetrics ? <div key={index}><p className="text-sm font-semibold">Answer {index + 1}</p>{turn.voiceMetrics ? <p className="text-sm text-slate-600">Voice: {turn.voiceMetrics.speakingPaceWpm ?? '—'} wpm · {turn.voiceMetrics.wordCount} words · {turn.voiceMetrics.fillerCount ?? '—'} fillers</p> : null}<QuietGapMetrics metrics={turn.voiceMetrics?.quietGap} />{turn.videoMetrics ? <CameraMetrics metrics={turn.videoMetrics} /> : null}</div> : null)}</div> : null}
+          {!view.error ? <button className="button-primary mt-6" onClick={handleContinue} type="button">{session.status === 'COMPLETED' ? 'View final result' : 'Continue to next question'}</button> : null}
+        </section>
+      ) : (
         <section className="card" aria-labelledby="feedback-title">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -279,14 +325,14 @@ export function LiveInterviewPage() {
             <div>
               <h3 className="font-semibold text-slate-950">What worked</h3>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-600">
-                {feedback.strengths.map((item) => <li key={item}>{item}</li>)}
+                {feedback.strengths.map((item) => <li key={item} lang={session.language ?? 'en'}>{item}</li>)}
               </ul>
             </div>
             <div>
               <h3 className="font-semibold text-slate-950">Improve next</h3>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-600">
                 {[...feedback.missingOrIncorrectPoints, ...feedback.improvementAdvice].map(
-                  (item) => <li key={item}>{item}</li>,
+                  (item) => <li key={item} lang={session.language ?? 'en'}>{item}</li>,
                 )}
               </ul>
             </div>
@@ -312,7 +358,7 @@ export function LiveInterviewPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Fillers</dt>
-                  <dd className="font-semibold text-slate-950">{feedback.voiceMetrics.fillerCount}</dd>
+                  <dd className="font-semibold text-slate-950">{feedback.voiceMetrics.fillerCount ?? '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Filler rate</dt>
@@ -321,13 +367,36 @@ export function LiveInterviewPage() {
                   </dd>
                 </div>
               </dl>
+              <QuietGapMetrics metrics={feedback.voiceMetrics.quietGap} />
+            </div>
+          ) : null}
+
+          {feedback.videoMetrics ? (
+            <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <h3 className="font-semibold text-slate-950">Camera movement</h3>
+              <div className="mt-2"><CameraMetrics metrics={feedback.videoMetrics} /></div>
+            </div>
+          ) : null}
+
+          {feedback.conversationTurns?.some((turn) => turn.voiceMetrics || turn.videoMetrics) ? (
+            <div className="mt-6 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <h3 className="font-semibold text-slate-950">Communication by conversation turn</h3>
+              <p className="text-xs text-slate-500">Recorded practice signals are separate from the answer score; typed or unavailable measurements are not treated as zero.</p>
+              {feedback.conversationTurns.map((turn, index) => turn.voiceMetrics || turn.videoMetrics ? (
+                <div key={index}>
+                  <p className="text-sm font-semibold text-slate-700">Answer {index + 1}</p>
+                  {turn.voiceMetrics ? <p className="mt-1 text-xs text-slate-500">Voice: {turn.voiceMetrics.speakingPaceWpm ?? '—'} wpm · {turn.voiceMetrics.wordCount} words · {turn.voiceMetrics.fillerCount ?? '—'} fillers</p> : null}
+                  <QuietGapMetrics metrics={turn.voiceMetrics?.quietGap} />
+                  {turn.videoMetrics ? <div className="mt-2"><CameraMetrics metrics={turn.videoMetrics} /></div> : null}
+                </div>
+              ) : null)}
             </div>
           ) : null}
 
           {feedback.resumeConsistency.status !== 'NOT_APPLICABLE' ? (
             <StatusMessage>
               <strong>Resume consistency — {feedback.resumeConsistency.status.replaceAll('_', ' ')}:</strong>{' '}
-              {feedback.resumeConsistency.explanation}
+              <span lang={session.language ?? 'en'}>{feedback.resumeConsistency.explanation}</span>
             </StatusMessage>
           ) : null}
 
@@ -342,41 +411,43 @@ export function LiveInterviewPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
             <span>{currentQuestion.primarySkillId.replaceAll('-', ' ')}</span>
             <span aria-hidden="true">·</span>
-            <span>{currentQuestion.questionType === 'RESUME_PROJECT' ? 'Resume based' : 'Role based'}</span>
+            <span>{currentQuestion.questionType === 'BEHAVIORAL' ? currentQuestion.roundType.replaceAll('_', ' ') : currentQuestion.questionType === 'RESUME_PROJECT' ? 'Resume based' : 'Role based'}</span>
           </div>
-          <h2 className="mt-4 text-xl font-semibold leading-8 text-slate-950">
+          <h2 className="mt-4 text-xl font-semibold leading-8 text-slate-950" lang={session.language ?? 'en'}>
             {currentQuestion.questionText}
           </h2>
           {isVoice || isVideo ? (
-            <button
-              className="button-secondary mt-4"
-              onClick={() => speakInterviewQuestion(currentQuestion.questionText)}
-              type="button"
-            >
-              Play question
-            </button>
+            <QuestionAudio interviewId={interviewId} key={currentQuestion.id} question={currentQuestion} language={session.language ?? 'en'} />
           ) : null}
-          <form className="mt-7" onSubmit={handleSubmit}>
+          {session.conversationEnabled ? (
+            <div className="mt-7 space-y-5">
+              <ConversationPanel interviewId={interviewId} questionId={currentQuestion.id} mode={session.mode} language={session.language ?? 'en'} onCommitted={applyOperationResult} onCommitFailure={loadSession} onBusyChange={setIsProcessing} supportsQuietAnalysis={supportsQuietAnalysis} supportsTranscriptionDiagnostics={supportsTranscriptionDiagnostics} supportsConversationStream={supportsConversationStream} />
+              <button className="button-secondary" disabled={isProcessing} onClick={handleEndEarly} type="button">End interview</button>
+            </div>
+          ) : <form className="mt-7" onSubmit={handleSubmit}>
             {isVideo ? (
               <VideoAnswerPanel
                 disabled={isProcessing}
                 interviewId={interviewId}
+                language={session.language ?? 'en'}
                 onBusyChange={setIsMediaBusy}
-                onTranscriptChange={(text, elapsed) => {
-                  setAnswerText(text);
-                  durationMs.current = elapsed;
-                }}
+                onQuietMetricsChange={(metrics) => { quietMetrics.current = metrics; }}
+                supportsQuietAnalysis={supportsQuietAnalysis}
+                supportsTranscriptionDiagnostics={supportsTranscriptionDiagnostics}
+                onVideoMetricsChange={(metrics) => { videoMetrics.current = metrics; }}
+                onTranscriptChange={handleTranscriptChange}
                 transcript={answerText}
               />
             ) : isVoice ? (
               <VoiceAnswerPanel
                 disabled={isProcessing}
                 interviewId={interviewId}
+                language={session.language ?? 'en'}
                 onBusyChange={setIsMediaBusy}
-                onTranscriptChange={(text, elapsed) => {
-                  setAnswerText(text);
-                  durationMs.current = elapsed;
-                }}
+                onQuietMetricsChange={(metrics) => { quietMetrics.current = metrics; }}
+                supportsQuietAnalysis={supportsQuietAnalysis}
+                supportsTranscriptionDiagnostics={supportsTranscriptionDiagnostics}
+                onTranscriptChange={handleTranscriptChange}
                 transcript={answerText}
               />
             ) : (
@@ -388,6 +459,7 @@ export function LiveInterviewPage() {
                   className="field-input min-h-56 resize-y"
                   disabled={isProcessing}
                   id="interview-answer"
+                  lang={session.language ?? 'en'}
                   maxLength={10_000}
                   onChange={(event) => setAnswerText(event.target.value)}
                   placeholder="Explain your reasoning, relevant concepts, and trade-offs…"
@@ -415,17 +487,18 @@ export function LiveInterviewPage() {
                 End interview
               </button>
             </div>
-          </form>
+          </form>}
         </section>
       ) : !view.error ? (
         <section className="card text-center">
           <h2 className="font-semibold text-slate-950">Interview operation in progress</h2>
           <p className="mt-2 text-sm text-slate-600">
-            Refresh the saved session state if this page was opened during processing.
+            Refresh the saved session state if this page was opened during processing. If the server was interrupted, you can recover the saved step after 10 minutes.
           </p>
-          <button className="button-secondary mt-5" onClick={loadSession} type="button">
+          <button className="button-secondary mt-5" disabled={isProcessing} onClick={loadSession} type="button">
             Refresh status
           </button>
+          <button className="button-secondary mt-5 ml-3" disabled={isProcessing} onClick={handleRetry} type="button">{isProcessing ? 'Recovering…' : 'Recover interrupted step'}</button>
         </section>
       ) : null}
 

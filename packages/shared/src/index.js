@@ -16,4 +16,5 @@ export {
   INTERVIEW_STATE_TRANSITIONS,
   TERMINAL_INTERVIEW_STATES,
 } from './session-config.js';
-export { computeVoiceMetrics } from './voice-metrics.js';
+export { computeVoiceMetrics, summarizeVoiceMetrics } from './voice-metrics.js';
+export { DEFAULT_INTERVIEW_LANGUAGE, INTERVIEW_LANGUAGES, INTERVIEW_LANGUAGE_LABELS } from './interview-languages.js';

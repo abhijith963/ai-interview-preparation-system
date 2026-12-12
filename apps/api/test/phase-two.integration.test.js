@@ -129,6 +129,104 @@ test('account deletion verifies the password and removes all owned application d
   );
 });
 
+test('account deletion can retry a partially removed resume without affecting another account', async () => {
+  const app = createTestApp();
+  const owner = request.agent(app);
+  const other = request.agent(app);
+  await owner.post('/api/v1/auth/register').send(registration('partial-delete@example.com')).expect(201);
+  await other.post('/api/v1/auth/register').send(registration('other-resume@example.com')).expect(201);
+  const pdf = await createPdfResume();
+  for (const agent of [owner, other]) {
+    await agent.post('/api/v1/resume').attach('resume', pdf, { contentType: 'application/pdf', filename: 'resume.pdf' }).expect(201);
+  }
+  const user = await User.findOne({ email: 'partial-delete@example.com' });
+  const otherUser = await User.findOne({ email: 'other-resume@example.com' });
+  const resume = await Resume.findOne({ userId: user._id });
+  const otherResume = await Resume.findOne({ userId: otherUser._id });
+  const files = mongoose.connection.db.collection('resumes.files');
+  const chunks = mongoose.connection.db.collection('resumes.chunks');
+  assert.ok(await chunks.countDocuments({ files_id: resume.gridFsFileId }));
+  // Simulate an interruption after the GridFS file record was removed.
+  await files.deleteOne({ _id: resume.gridFsFileId });
+  await owner.delete('/api/v1/me').send({ confirmation: 'DELETE', password: 'StrongPass123!' }).expect(204);
+  assert.equal(await chunks.countDocuments({ files_id: resume.gridFsFileId }), 0);
+  assert.equal(await Resume.countDocuments({ userId: user._id }), 0);
+  assert.equal(await User.countDocuments({ _id: user._id }), 0);
+  assert.equal(await files.countDocuments({ _id: otherResume.gridFsFileId }), 1);
+  assert.ok(await chunks.countDocuments({ files_id: otherResume.gridFsFileId }));
+  await other.get('/api/v1/resume').expect(200);
+});
+
+test('account deletion fails closed if the resume file still exists after a storage error', async () => {
+  const owner = request.agent(createTestApp());
+  await owner.post('/api/v1/auth/register').send(registration('delete-storage-error@example.com')).expect(201);
+  await owner.post('/api/v1/resume').attach('resume', await createPdfResume(), { contentType: 'application/pdf', filename: 'resume.pdf' }).expect(201);
+  const user = await User.findOne({ email: 'delete-storage-error@example.com' });
+  const resume = await Resume.findOne({ userId: user._id });
+  const bucket = mongoose.mongo.GridFSBucket.prototype;
+  const originalDelete = bucket.delete;
+  try {
+    bucket.delete = async () => { throw new Error('Simulated storage failure'); };
+    await owner.delete('/api/v1/me').send({ confirmation: 'DELETE', password: 'StrongPass123!' }).expect(500);
+    assert.equal(await User.countDocuments({ _id: user._id }), 1);
+    assert.equal(await Resume.countDocuments({ _id: resume._id }), 1);
+    assert.equal(await mongoose.connection.db.collection('resumes.files').countDocuments({ _id: resume.gridFsFileId }), 1);
+  } finally {
+    bucket.delete = originalDelete;
+  }
+  await owner.delete('/api/v1/me').send({ confirmation: 'DELETE', password: 'StrongPass123!' }).expect(204);
+});
+
+test('account deletion removes owned files left by failed resume replacement without touching other accounts', async () => {
+  const app = createTestApp();
+  const owner = request.agent(app);
+  const other = request.agent(app);
+  await owner.post('/api/v1/auth/register').send(registration('orphan-owner@example.com')).expect(201);
+  await other.post('/api/v1/auth/register').send(registration('orphan-other@example.com')).expect(201);
+  const pdf = await createPdfResume();
+  const upload = (agent) => agent.post('/api/v1/resume').attach('resume', pdf, { contentType: 'application/pdf', filename: 'resume.pdf' });
+  await upload(owner).expect(201);
+  await upload(other).expect(201);
+  const user = await User.findOne({ email: 'orphan-owner@example.com' });
+  const otherUser = await User.findOne({ email: 'orphan-other@example.com' });
+  const oldId = (await Resume.findOne({ userId: user._id })).gridFsFileId;
+  const otherId = (await Resume.findOne({ userId: otherUser._id })).gridFsFileId;
+  const bucket = mongoose.mongo.GridFSBucket.prototype;
+  const originalDelete = bucket.delete;
+  try {
+    bucket.delete = async function (fileId, ...args) {
+      if (fileId.equals(oldId)) throw new Error('Simulated replacement cleanup failure');
+      return originalDelete.call(this, fileId, ...args);
+    };
+    await upload(owner).expect(200);
+  } finally {
+    bucket.delete = originalDelete;
+  }
+  const currentId = (await Resume.findOne({ userId: user._id })).gridFsFileId;
+  const files = mongoose.connection.db.collection('resumes.files');
+  const chunks = mongoose.connection.db.collection('resumes.chunks');
+  assert.equal(await files.countDocuments({ _id: oldId }), 1);
+  try {
+    bucket.delete = async function (fileId, ...args) {
+      if (fileId.equals(oldId)) throw new Error('Simulated orphan cleanup failure');
+      return originalDelete.call(this, fileId, ...args);
+    };
+    await owner.delete('/api/v1/me').send({ confirmation: 'DELETE', password: 'StrongPass123!' }).expect(500);
+    assert.equal(await User.countDocuments({ _id: user._id }), 1);
+    assert.equal(await files.countDocuments({ _id: oldId }), 1);
+  } finally {
+    bucket.delete = originalDelete;
+  }
+  await owner.delete('/api/v1/me').send({ confirmation: 'DELETE', password: 'StrongPass123!' }).expect(204);
+  for (const fileId of [oldId, currentId]) {
+    assert.equal(await files.countDocuments({ _id: fileId }), 0);
+    assert.equal(await chunks.countDocuments({ files_id: fileId }), 0);
+  }
+  assert.equal(await files.countDocuments({ _id: otherId }), 1);
+  assert.ok(await chunks.countDocuments({ files_id: otherId }));
+  await other.get('/api/v1/resume').expect(200);
+});
+
 test('protected endpoints reject unauthenticated requests', async () => {
   const app = createTestApp();
   await request(app).get('/api/v1/me').expect(401);

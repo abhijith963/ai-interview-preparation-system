@@ -15,6 +15,7 @@ import {
   SCORE_FAMILIES,
   SCORING_CONFIG,
   computeVoiceMetrics,
+  summarizeVoiceMetrics,
 } from '../src/index.js';
 
 const sum = (values) => values.reduce((total, value) => total + value, 0);
@@ -83,4 +84,26 @@ test('voice metrics count pace and fillers without becoming a technical score', 
   assert.equal(metrics.speakingPaceWpm, 13);
   assert.equal(metrics.fillerCount, 3);
   assert.equal(metrics.fillerRatePerMinute, 3);
+});
+
+test('voice summaries weight pace by duration and do not turn missing fillers into zero', () => {
+  const metrics = [
+    { durationMs: 10_000, wordCount: 50, fillerCount: 2 },
+    { durationMs: 50_000, wordCount: 25, fillerCount: 3 },
+  ];
+  assert.deepEqual(summarizeVoiceMetrics(metrics), { recordedTurns: 2, durationMs: 60_000, wordCount: 75, speakingPaceWpm: 75, paceRangeWpm: { min: 30, max: 300 }, fillerCount: 5, fillerMeasuredTurns: 2, fillerRatePerMinute: 5 });
+  const incomplete = summarizeVoiceMetrics([metrics[0], { ...metrics[1], fillerCount: null }]);
+  assert.equal(incomplete.fillerCount, null);
+  assert.equal(incomplete.fillerRatePerMinute, null);
+  assert.equal(incomplete.fillerMeasuredTurns, 1);
+  assert.equal(summarizeVoiceMetrics([metrics[0]]).paceRangeWpm, null);
+  assert.equal(summarizeVoiceMetrics([{ durationMs: 0, wordCount: 3 }, { durationMs: Infinity, wordCount: 5 }]), null);
+});
+
+test('non-English voice metrics do not misapply English filler rules', () => {
+  const metrics = computeVoiceMetrics({ transcript: 'मैंने अपनी टीम के साथ काम किया', durationMs: 60000, language: 'hi' });
+  assert.equal(metrics.wordCount, 7);
+  assert.equal(metrics.speakingPaceWpm, 7);
+  assert.equal(metrics.fillerCount, null);
+  assert.equal(metrics.fillerRatePerMinute, null);
 });

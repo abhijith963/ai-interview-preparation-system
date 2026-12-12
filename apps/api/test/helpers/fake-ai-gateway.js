@@ -51,24 +51,45 @@ const defaultEvaluation = (context) => ({
 
 export const createFakeAiGateway = ({
   evaluationFactory = defaultEvaluation,
+  starEvaluationFactory = () => ({
+    questionRelevance: { status: 'NOT_CLEAR', explanation: 'Explain how the example answers the question.' },
+    situation: { status: 'NOT_FOUND', evidenceQuote: null, improvement: 'Describe the context.' },
+    task: { status: 'NOT_FOUND', evidenceQuote: null, improvement: 'Explain your responsibility.' },
+    action: { status: 'NOT_FOUND', evidenceQuote: null, improvement: 'Explain what you did.' },
+    result: { status: 'NOT_FOUND', evidenceQuote: null, improvement: 'Describe the outcome.' },
+    overallAdvice: ['Use a specific example.'],
+  }),
   questionFactory = defaultQuestion,
   transcriptionFactory = () => 'A transcribed technical answer.',
 } = {}) => {
   const evaluationCalls = [];
   const questionCalls = [];
+  const starEvaluationCalls = [];
   const transcriptionCalls = [];
+  const speechCalls = [];
   return {
     evaluationCalls,
     model: 'fake-interview-model',
+    starEvaluationCalls,
     promptVersions: {
       evaluation: 'fake-evaluation-v1',
       question: 'fake-question-v1',
+      starEvaluation: 'fake-star-v1',
     },
     questionCalls,
+    speechCalls,
     transcriptionCalls,
+    async synthesizeSpeech(text) {
+      speechCalls.push(text);
+      return Buffer.from('simulated wav');
+    },
     async evaluateAnswer(context) {
       evaluationCalls.push(context);
       return evaluationFactory(context, evaluationCalls.length);
+    },
+    async evaluateStarAnswer(context) {
+      starEvaluationCalls.push(context);
+      return starEvaluationFactory(context, starEvaluationCalls.length);
     },
     async generateQuestion(context) {
       questionCalls.push(context);

@@ -4,8 +4,11 @@ import {
   DIFFICULTY_LEVELS,
   INTERVIEW_MODES,
   INTERVIEW_SESSION_STATES,
+  INTERVIEW_LANGUAGES,
+  DEFAULT_INTERVIEW_LANGUAGE,
 } from '@ai-interview/shared';
 import mongoose from 'mongoose';
+import { PRACTICE_STYLES, ROUND_PACKS, ROUND_TYPES } from './hr-rounds.js';
 
 const dimensionScoresDefinition = {
   technicalAccuracy: { type: Number, min: 0, max: 5, required: true },
@@ -76,9 +79,10 @@ const interviewItemSchema = new mongoose.Schema({
   questionText: { type: String, required: true, maxlength: 800 },
   questionType: {
     type: String,
-    enum: ['ROLE_DOMAIN', 'RESUME_PROJECT'],
+    enum: ['ROLE_DOMAIN', 'RESUME_PROJECT', 'BEHAVIORAL'],
     required: true,
   },
+  roundType: { type: String, enum: ROUND_TYPES, default: 'TECHNICAL' },
   difficulty: { type: String, enum: DIFFICULTY_LEVELS, required: true },
   primaryCategoryId: { type: String, required: true },
   primarySkillId: { type: String, required: true },
@@ -97,18 +101,47 @@ const interviewItemSchema = new mongoose.Schema({
         submittedAt: { type: Date, required: true },
         source: {
           type: String,
-          enum: ANSWER_SOURCES,
+          enum: [...ANSWER_SOURCES, 'CONVERSATION'],
           default: 'TYPED',
         },
         durationMs: { type: Number, min: 0, max: 600_000, default: null },
+        videoMetrics: {
+          type: new mongoose.Schema({
+            analysisVersion: { type: String, enum: ['frame-motion-v1', 'camera-observations-v1'], required: true },
+            analysisDurationMs: { type: Number, min: 0, max: 180_000, default: undefined },
+            motionLevel: { type: Number, min: 0, max: 1, default: undefined },
+            sampleCount: { type: Number, min: 3, max: 180, default: undefined },
+            faceSampleCount: { type: Number, min: 3, max: 180, default: undefined },
+            faceVisibleCount: { type: Number, min: 0, max: 180, default: undefined },
+            headSampleCount: { type: Number, min: 3, max: 180, default: undefined },
+            headTurnedCount: { type: Number, min: 0, max: 180, default: undefined },
+            sustainedAwaySamples: { type: Number, min: 0, max: 180, default: undefined },
+            lookingAwaySeconds: { type: Number, min: 0, max: 180, default: undefined },
+            shoulderSampleCount: { type: Number, min: 3, max: 180, default: undefined },
+            shoulderMovement: { type: Number, min: 0, max: 1, default: undefined },
+            consentedAt: { type: Date, required: true },
+          }, { _id: false }),
+          default: null,
+        },
         voiceMetrics: {
           type: new mongoose.Schema(
             {
               durationMs: { type: Number, required: true },
-              fillerCount: { type: Number, required: true },
+              fillerCount: { type: Number, default: null },
               fillerRatePerMinute: { type: Number, default: null },
               speakingPaceWpm: { type: Number, default: null },
               wordCount: { type: Number, required: true },
+              quietGap: {
+                type: new mongoose.Schema({
+                  version: { type: String, enum: ['quiet-energy-prototype-v1'], required: true },
+                  analyzedMs: { type: Number, min: 1000, max: 180_000, required: true },
+                  quietMs: { type: Number, min: 0, max: 180_000, required: true },
+                  quietRatio: { type: Number, min: 0, max: 1, required: true },
+                  gapCount: { type: Number, min: 0, max: 450, required: true },
+                  consentedAt: { type: Date, required: true },
+                }, { _id: false }),
+                default: null,
+              },
             },
             { _id: false },
           ),
@@ -120,6 +153,20 @@ const interviewItemSchema = new mongoose.Schema({
     default: null,
   },
   evaluation: { type: evaluationSchema, default: null },
+  starEvaluation: {
+    type: new mongoose.Schema({
+      questionRelevance: { type: new mongoose.Schema({ status: { type: String, enum: ['ADDRESSES', 'PARTLY_ADDRESSES', 'NOT_CLEAR'], required: true }, explanation: { type: String, required: true } }, { _id: false }), default: null },
+      situation: { status: { type: String, enum: ['PRESENT', 'PARTIAL', 'NOT_FOUND'], required: true }, evidenceQuote: { type: String, default: null }, improvement: { type: String, required: true } },
+      task: { status: { type: String, enum: ['PRESENT', 'PARTIAL', 'NOT_FOUND'], required: true }, evidenceQuote: { type: String, default: null }, improvement: { type: String, required: true } },
+      action: { status: { type: String, enum: ['PRESENT', 'PARTIAL', 'NOT_FOUND'], required: true }, evidenceQuote: { type: String, default: null }, improvement: { type: String, required: true } },
+      result: { status: { type: String, enum: ['PRESENT', 'PARTIAL', 'NOT_FOUND'], required: true }, evidenceQuote: { type: String, default: null }, improvement: { type: String, required: true } },
+      overallAdvice: { type: [String], default: [] },
+      evaluatedAt: { type: Date, required: true },
+      promptVersion: { type: String, required: true },
+      providerModel: { type: String, required: true },
+    }, { _id: false }),
+    default: null,
+  },
   difficultyTransition: {
     type: new mongoose.Schema(
       {
@@ -160,11 +207,16 @@ const interviewSessionSchema = new mongoose.Schema(
     roleDomain: { type: String, required: true },
     roleProfileVersion: { type: String, required: true },
     status: { type: String, enum: INTERVIEW_SESSION_STATES, default: 'CREATED' },
+    operationToken: { type: String, default: null },
     mode: {
       type: String,
       enum: INTERVIEW_MODES,
       default: DEFAULT_INTERVIEW_MODE,
     },
+    conversationEnabled: { type: Boolean, default: false, immutable: true },
+    language: { type: String, enum: INTERVIEW_LANGUAGES, default: DEFAULT_INTERVIEW_LANGUAGE, immutable: true },
+    roundPack: { type: String, enum: ROUND_PACKS, default: 'TECHNICAL', immutable: true },
+    practiceStyle: { type: String, enum: PRACTICE_STYLES, default: 'NEUTRAL', immutable: true },
     mediaConsent: {
       microphone: { type: Boolean, default: false },
       camera: { type: Boolean, default: false },
@@ -205,8 +257,9 @@ const interviewSessionSchema = new mongoose.Schema(
       type: new mongoose.Schema(
         {
           isComplete: { type: Boolean, required: true },
-          overallSessionScore: { type: Number, min: 0, max: 100, required: true },
+          overallSessionScore: { type: Number, min: 0, max: 100, default: null },
           completedQuestionCount: { type: Number, min: 0, max: 10, required: true },
+          technicalQuestionCount: { type: Number, min: 0, max: 10, default: undefined },
           dimensionBreakdown: {
             technicalAccuracy: { type: dimensionResultSchema, required: true },
             responseRelevance: { type: dimensionResultSchema, required: true },

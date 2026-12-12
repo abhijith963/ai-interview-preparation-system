@@ -8,5 +8,7 @@ export const createGroqClient = ({ apiKey, timeoutMs }) => {
   return new Groq({
     apiKey,
     timeout: timeoutMs,
+    // Application-level retries are bounded separately; avoid multiplying them in the SDK.
+    maxRetries: 0,
   });
 };

@@ -1,0 +1,12 @@
+.git
+.env
+**/.env
+node_modules
+**/node_modules
+apps/web/dist
+.mongodb
+.local-tts
+coverage
+tmp
+.tmp
+KSCST_SPP_2026_27_Proposal_Draft.docx

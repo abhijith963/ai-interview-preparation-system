@@ -4,13 +4,13 @@ import MongoStore from 'connect-mongo';
 
 import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
-import { loadEnvironment } from './config/env.js';
+import { loadEnvironment, rateLimitsFromEnvironment } from './config/env.js';
+import { createConfiguredAiGateway } from './config/ai-provider.js';
 import { AUTH_SESSION_COLLECTION_NAME } from './config/session.js';
-import { createGroqClient } from './lib/groq.js';
-import { createGroqAiGateway } from './modules/interviews/groq.ai.js';
-import { createUnavailableAiGateway } from './modules/interviews/interview.ai.js';
+import { createConfiguredLocalSpeech } from './modules/interviews/local-speech.js';
 
 const environment = loadEnvironment();
+const localSpeech = await createConfiguredLocalSpeech(environment);
 await connectDatabase(environment.MONGODB_URI);
 
 const sessionStore = MongoStore.create({
@@ -19,21 +19,15 @@ const sessionStore = MongoStore.create({
   stringify: false,
   ttl: environment.SESSION_TTL_HOURS * 60 * 60,
 });
-const aiGateway = environment.GROQ_API_KEY
-  ? createGroqAiGateway({
-      client: createGroqClient({
-        apiKey: environment.GROQ_API_KEY,
-        timeoutMs: environment.GROQ_REQUEST_TIMEOUT_MS,
-      }),
-      maximumRetries: environment.GROQ_MAX_RETRIES,
-      model: environment.GROQ_MODEL,
-      transcriptionModel: environment.GROQ_TRANSCRIPTION_MODEL,
-    })
-  : createUnavailableAiGateway();
+const aiGateway = createConfiguredAiGateway(environment);
 const app = createApp({
   aiGateway,
+  localSpeech,
   maximumAudioSizeBytes: environment.MAX_AUDIO_SIZE_BYTES,
+  maximumConcurrentAudioUploads: environment.MAX_CONCURRENT_AUDIO_UPLOADS,
   maximumResumeSizeBytes: environment.MAX_RESUME_SIZE_BYTES,
+  rateLimits: rateLimitsFromEnvironment(environment),
+  requestLogger: (event) => console.log(JSON.stringify(event)),
   secureCookies: environment.NODE_ENV === 'production',
   sessionName: environment.SESSION_NAME,
   sessionSecret: environment.SESSION_SECRET,

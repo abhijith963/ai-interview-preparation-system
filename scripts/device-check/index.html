@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local camera and microphone check</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/check.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Camera and microphone check</h1>
+      <p>This check runs in your browser. It does not record or upload audio or video, and does not use Groq.</p>
+      <p>Choose Start and allow camera and microphone access. You should see your camera preview and the microphone level should move when you speak.</p>
+      <div class="buttons">
+        <button id="start" type="button">Start camera and microphone</button>
+        <button id="stop" type="button" disabled>Stop and release devices</button>
+      </div>
+      <p id="status" role="status">Devices are off.</p>
+      <video id="preview" autoplay muted playsinline aria-label="Camera preview"></video>
+      <label for="level">Microphone level</label>
+      <meter id="level" min="0" max="1" value="0">0</meter>
+      <p>Closing this page also releases the devices. This checks device access only, not interview analysis.</p>
+    </main>
+  </body>
+</html>

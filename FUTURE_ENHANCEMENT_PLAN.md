@@ -1,6 +1,6 @@
 # Future Enhancement Plan — Fully Featured Interview Training Environment
 
-**Status:** Active execution plan. The college MVP (text interviews, resume analysis, scoring, adaptive questions, analytics, history, readiness) is implemented. This document is the sequence for completing a comprehensive interview-training product on top of that foundation.
+**Status:** Roadmap with partial implementation. Text, voice, video, experimental camera observations, turn-based follow-ups, HR/STAR round packs and an initial Hindi path are implemented. See `docs/FULL_PROJECT_DELIVERY_PLAN.md` and `docs/VIDEO_ANALYSIS_IMPLEMENTATION_PLAN.md` for current verification and remaining work; the phases below are not all complete.
 
 **Source of truth for MVP:** `IMPLEMENTATION_PLAN.md`, `docs/PROJECT_GUIDE.md`, and the current `apps/` + `packages/shared` code.
 
@@ -12,8 +12,8 @@
 
 The repository is an npm-workspaces modular monolith:
 
-- `apps/web` — React 19, Tailwind, Recharts (text interview UI)
-- `apps/api` — Express, MongoDB/GridFS, server-only OpenAI Responses API
+- `apps/web` — React 19, Tailwind, Recharts (text, voice and video interview UI)
+- `apps/api` — Express, MongoDB/GridFS, server-only Groq structured output and transcription
 - `packages/shared` — roles, scoring, adaptive, competency, readiness constants
 
 **What already works (MVP, Phases 1–5 of `IMPLEMENTATION_PLAN.md`):**
@@ -39,7 +39,7 @@ The repository is an npm-workspaces modular monolith:
 
 ## Execution order (do not skip)
 
-Later phases depend on earlier ones. Voice analysis needs transcripts and timings. Video behaviour needs a recorded session. Real-time conversation needs a working media path. HR simulation needs a conversational loop. Multilingual needs a frozen evaluation contract. Advanced analytics needs all score families. Production hardening needs the media and privacy model.
+Later phases depend on earlier ones. Voice analysis needs transcripts and timings. Video behaviour can be sampled locally during a recorded answer without storing video. Real-time conversation needs a working media path. HR simulation needs a conversational loop. Multilingual needs a frozen evaluation contract. Advanced analytics needs all score families. Production hardening needs the media and privacy model.
 
 | Phase | Name | Exit criterion |
 |---|---|---|

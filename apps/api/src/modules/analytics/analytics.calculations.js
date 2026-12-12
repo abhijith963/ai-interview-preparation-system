@@ -472,10 +472,10 @@ export const buildRecommendations = ({ competencies, readiness, role }) => {
   return recommendations.slice(0, 4);
 };
 
-export const calculateRoleAnalytics = ({ resumeAvailable, role, sessions }) => {
+export const calculateRoleAnalytics = ({ resumeAvailable, role, sessions, language = 'en' }) => {
   const completedSessions = sessions
     .filter(
-      (session) => session.status === 'COMPLETED' && session.result?.isComplete,
+      (session) => session.status === 'COMPLETED' && session.result?.isComplete && (session.language ?? 'en') === language && (!session.roundPack || session.roundPack === 'TECHNICAL') && session.items.some((item) => item.evaluation),
     )
     .sort(
       (left, right) => new Date(left.completedAt) - new Date(right.completedAt),
@@ -509,6 +509,7 @@ export const calculateRoleAnalytics = ({ resumeAvailable, role, sessions }) => {
       .slice(-READINESS_CONFIG.trend.maximumSessions)
       .map((session) => ({
         completedAt: session.completedAt,
+        mode: session.mode ?? 'TEXT',
         score: session.result.overallSessionScore,
         sessionId: session._id.toString(),
       })),

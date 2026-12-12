@@ -20,6 +20,11 @@ export const questionOutputSchema = z.object({
   }),
 });
 
+export const interviewerTurnOutputSchema = z.object({
+  decision: z.enum(['ACCEPT_AND_SCORE', 'ASK_FOLLOW_UP', 'CLARIFY', 'MOVE_ON']),
+  interviewerText: z.string().trim().min(1).max(500).nullable(),
+});
+
 export const evaluationOutputSchema = z.object({
   dimensionScores: z.object({
     technicalAccuracy: dimensionScore,

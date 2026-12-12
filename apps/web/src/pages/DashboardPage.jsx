@@ -1,4 +1,4 @@
-import { ROLE_PROFILES } from '@ai-interview/shared';
+import { READINESS_CONFIG, ROLE_PROFILES } from '@ai-interview/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -53,6 +53,9 @@ const statusLabels = {
   GENERATING_QUESTION: 'Generating',
 };
 
+const modeLabels = { TEXT: 'Text', VOICE: 'Voice', VIDEO: 'Video' };
+const modeLabel = (mode) => modeLabels[mode] ?? 'Mode unspecified';
+
 const formatDate = (value) =>
   value
     ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value))
@@ -64,12 +67,19 @@ export function DashboardPage() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(Boolean(user.selectedRoleId));
   const [viewRoleId, setViewRoleId] = useState(user.selectedRoleId ?? '');
+  const [viewLanguage, setViewLanguage] = useState('en');
+  const [trendMode, setTrendMode] = useState('ALL');
+  const [supportsHindiAnalytics, setSupportsHindiAnalytics] = useState(false);
   const selectedRole = ROLE_PROFILES.find(({ id }) => id === viewRoleId);
+
+  useEffect(() => {
+    apiRequest('/interviews/capabilities').then((data) => setSupportsHindiAnalytics(data.analyticsLanguages?.includes('hi') === true)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!viewRoleId) return;
     let active = true;
-    apiRequest(`/dashboard?roleId=${encodeURIComponent(viewRoleId)}`)
+    apiRequest(`/dashboard?roleId=${encodeURIComponent(viewRoleId)}${viewLanguage === 'hi' ? '&language=hi' : ''}`)
       .then((data) => {
         if (active) setAnalytics(data);
       })
@@ -82,7 +92,7 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [viewRoleId]);
+  }, [viewRoleId, viewLanguage]);
 
   const handleRoleViewChange = (event) => {
     const nextRoleId = event.target.value;
@@ -90,6 +100,13 @@ export function DashboardPage() {
     setError('');
     setIsLoading(Boolean(nextRoleId));
     setViewRoleId(nextRoleId);
+  };
+
+  const handleLanguageChange = (event) => {
+    setAnalytics(null);
+    setError('');
+    setIsLoading(Boolean(viewRoleId));
+    setViewLanguage(event.target.value);
   };
 
   const chartSkills = useMemo(
@@ -104,6 +121,7 @@ export function DashboardPage() {
     analytics?.competency.skills.filter(
       ({ topicStatus }) => topicStatus === 'NEEDS_MORE_EVIDENCE',
     ) ?? [];
+  const performanceTrend = (analytics?.performanceTrend ?? []).filter((item) => trendMode === 'ALL' || (trendMode === 'UNKNOWN' ? !modeLabels[item.mode] : item.mode === trendMode));
 
   return (
     <div className="space-y-8">
@@ -136,8 +154,9 @@ export function DashboardPage() {
             ))}
           </select>
         </label>
+        {supportsHindiAnalytics ? <label className="field-label max-w-sm flex-1" htmlFor="dashboard-language">Interview language<select className="field-input" id="dashboard-language" onChange={handleLanguageChange} value={viewLanguage}><option value="en">English</option><option value="hi">Hindi (हिन्दी)</option></select></label> : null}
         <p className="max-w-lg text-sm leading-6 text-slate-600">
-          This view is role-specific. Changing it does not change your saved interview target;
+          This view is role- and language-specific; technical scores from different languages are not combined. Changing it does not change your saved interview target;
           use Interview Setup when you want to change that target.
         </p>
       </section>
@@ -157,6 +176,50 @@ export function DashboardPage() {
 
       {analytics && !isLoading ? (
         <>
+          {analytics.practiceTrend ? (
+            <section className="card" aria-labelledby="voice-history-title">
+              <h2 className="text-xl font-semibold text-slate-950" id="voice-history-title">Voice practice history</h2>
+              <p className="mt-2 text-sm text-slate-600">Up to 10 sessions with voice observations from the latest 30 completed or ended-early sessions for this role and language. These signals do not affect technical readiness; compare similar modes and rounds. Pace ranges are descriptive estimates and can be affected by short recordings or transcript edits. Filler counts are estimates; common words such as “like” can be counted even when they are not fillers.</p>
+              {!analytics.practiceTrend.some((session) => session.voice) ? <p className="mt-4 text-sm text-slate-600">No voice observations in those recent sessions.</p> : null}
+              {analytics.practiceTrend.some((session) => session.voice) ? <ul className="mt-4 space-y-3 text-sm text-slate-700">
+                {analytics.practiceTrend.filter((session) => session.voice).slice(0, 10).map((session) => (
+                  <li key={session.id}><Link className="font-medium text-indigo-700 underline" to={`/interviews/${session.id}/results`}>{formatDate(session.completedAt)}</Link>{' · '}{session.mode.toLowerCase()} · {session.roundPack.replaceAll('_', ' ').toLowerCase()} · {session.status === 'ENDED_EARLY' ? 'ended early' : 'completed'} · {session.voice.recordedTurns} recorded turns · {session.voice.speakingPaceWpm} wpm · {session.voice.wordCount} words · {session.voice.fillerCount === null ? 'filler count unavailable' : `${session.voice.fillerCount} fillers`}{session.voice.paceRangeWpm ? ` · pace range ${session.voice.paceRangeWpm.min}–${session.voice.paceRangeWpm.max} wpm` : ''}</li>
+                ))}
+              </ul> : null}
+            </section>
+          ) : null}
+          {analytics.practiceTrend ? (
+            <section className="card" aria-labelledby="star-history-title">
+              <h2 className="text-xl font-semibold text-slate-950" id="star-history-title">STAR practice history</h2>
+              <p className="mt-2 text-sm text-slate-600">Up to 10 sessions with STAR feedback from the latest 30 completed or ended-early sessions for this role and language. Counts show what the AI identified in your answers, not personality or a behavioral score. Review each answer for context.</p>
+              {!analytics.practiceTrend.some((session) => session.star) ? <p className="mt-4 text-sm text-slate-600">No STAR feedback in those recent sessions.</p> : null}
+              {analytics.practiceTrend.some((session) => session.star) ? <ul className="mt-4 space-y-4 text-sm text-slate-700">
+                {analytics.practiceTrend.filter((session) => session.star).slice(0, 10).map((session) => (
+                  <li key={session.id}>
+                    <Link className="font-medium text-indigo-700 underline" to={`/interviews/${session.id}/results`}>{formatDate(session.completedAt)}</Link>{' · '}{session.mode.toLowerCase()} · {session.roundPack.replaceAll('_', ' ').toLowerCase()} · {session.status === 'ENDED_EARLY' ? 'ended early' : 'completed'} · {session.star.answerCount} STAR answers
+                    <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">{Object.entries(session.star.dimensions).map(([dimension, counts]) => <li key={dimension}>{dimension}: {counts.PRESENT} identified · {counts.PARTIAL} partial · {counts.NOT_FOUND} not identified{counts.UNAVAILABLE ? ` · ${counts.UNAVAILABLE} unavailable` : ''}</li>)}</ul>
+                  </li>
+                ))}
+              </ul> : null}
+            </section>
+          ) : null}
+          {analytics.videoTrend?.length ? (
+            <section className="card" aria-labelledby="camera-trend-title">
+              <h2 className="text-xl font-semibold text-slate-950" id="camera-trend-title">Camera practice history</h2>
+              <p className="mt-2 text-sm text-slate-600">Recent camera practice for {analytics.targetRole.label}. These are estimates, not scores; camera settings and lighting affect comparisons.</p>
+              <ul className="mt-4 space-y-2 text-sm text-slate-700">
+                {analytics.videoTrend.map(({ id, completedAt, summary, language, mode, roundPack, status }) => (
+                  <li key={id}>
+                    <Link className="font-medium text-indigo-700 underline" to={`/interviews/${id}/results`}>{formatDate(completedAt)}</Link>
+                    {language === 'hi' ? ' · Hindi' : ''} · {modeLabel(mode)} · {roundPack ? roundPack.replaceAll('_', ' ').toLowerCase() : 'round unspecified'}{status === 'ENDED_EARLY' ? ' · ended early' : ''}{' · '}{summary.answerCount} analyzed answer turns
+                    {Number.isFinite(summary.motionLevel) && summary.motionLevel >= 0 && summary.motionLevel <= 1 && Number.isSafeInteger(summary.sampleCount) && summary.sampleCount > 0 ? ` · frame change ${(summary.motionLevel * 100).toFixed(1)}%` : ' · frame change unavailable'}
+                    {Number.isSafeInteger(summary.faceSampleCount) && summary.faceSampleCount > 0 && Number.isSafeInteger(summary.faceVisibleCount) && summary.faceVisibleCount >= 0 && summary.faceVisibleCount <= summary.faceSampleCount ? ` · face visible ${Math.round(summary.faceVisibleCount / summary.faceSampleCount * 100)}% of ${summary.faceSampleCount} samples` : ' · face visibility unavailable'}
+                    {summary.analysisDurationMs != null ? ` · ${Math.round(summary.analysisDurationMs / 1000)}s recording time across ${summary.durationAnswerCount} of ${summary.answerCount} answers` : ' · recording time unavailable'}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           <section className="grid gap-5 lg:grid-cols-[1.15fr_1fr]">
             <article className="min-w-0 rounded-3xl bg-gradient-to-br from-indigo-700 to-violet-700 p-8 text-white">
               <p className="text-sm font-semibold uppercase tracking-[0.16em] text-indigo-100">
@@ -218,33 +281,39 @@ export function DashboardPage() {
               <h2 className="text-xl font-semibold text-slate-950" id="performance-title">
                 Recent performance trend
               </h2>
-              {analytics.performanceTrend.length ? (
+              <p className="mt-2 text-sm text-slate-600">Shows up to the latest {READINESS_CONFIG.trend.maximumSessions} completed technical sessions for this role and language. All modes are shown as separate points; select text, voice or video to view its line. This filter does not change readiness.</p>
+              <label className="field-label mt-4 max-w-xs" htmlFor="performance-mode">Performance mode
+                <select className="field-input" id="performance-mode" onChange={(event) => setTrendMode(event.target.value)} value={trendMode}>
+                  <option value="ALL">All modes</option><option value="TEXT">Text</option><option value="VOICE">Voice</option><option value="VIDEO">Video</option><option value="UNKNOWN">Mode unspecified</option>
+                </select>
+              </label>
+              {performanceTrend.length ? (
                 <>
                   <div aria-hidden="true" className="mt-5 h-64">
                     <ResponsiveContainer height="100%" width="100%">
                       <LineChart
                         accessibilityLayer={false}
-                        data={analytics.performanceTrend}
+                        data={performanceTrend}
                         margin={{ left: -20, right: 10 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" />
                         <XAxis dataKey="completedAt" tickFormatter={formatDate} />
                         <YAxis domain={[0, 100]} />
-                        <Line dataKey="score" dot stroke="#4f46e5" strokeWidth={3} type="monotone" />
+                        <Line dataKey="score" dot={{ fill: '#4f46e5', stroke: '#4f46e5' }} stroke={trendMode === 'ALL' || trendMode === 'UNKNOWN' ? 'none' : '#4f46e5'} strokeWidth={3} type="monotone" />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
                   <ol aria-label="Recent performance scores" className="mt-4 space-y-2 text-sm text-slate-600">
-                    {analytics.performanceTrend.map((item, index) => (
+                    {performanceTrend.map((item, index) => (
                       <li className="flex justify-between gap-4" key={item.sessionId}>
-                        <span>Session {index + 1} · {formatDate(item.completedAt)}</span>
+                        <span>Session {index + 1} · {formatDate(item.completedAt)} · {modeLabel(item.mode)}</span>
                         <strong className="text-slate-950">{item.score}/100</strong>
                       </li>
                     ))}
                   </ol>
                 </>
               ) : (
-                <p className="mt-4 text-sm text-slate-600">Complete an interview to begin this trend.</p>
+                <p className="mt-4 text-sm text-slate-600">No completed technical sessions in the recent window match this mode.</p>
               )}
             </article>
 
@@ -362,6 +431,7 @@ export function DashboardPage() {
               <h2 className="text-xl font-semibold text-slate-950">Recent interviews</h2>
               <Link className="button-secondary" to="/history">View all history</Link>
             </div>
+            <p className="mt-2 text-sm text-slate-500">Recent interviews include all roles and languages.</p>
             {analytics.recentInterviews.length ? (
               <ul className="mt-5 divide-y divide-slate-200">
                 {analytics.recentInterviews.map((interview) => {
@@ -371,13 +441,13 @@ export function DashboardPage() {
                       <div>
                         <p className="font-semibold text-slate-950">{interview.role.label}</p>
                         <p className="mt-1 text-sm text-slate-500">
-                          {formatDate(interview.completedAt ?? interview.startedAt ?? interview.createdAt)} ·{' '}
+                          {formatDate(interview.completedAt ?? interview.startedAt ?? interview.createdAt)} · {interview.language === 'hi' ? 'Hindi' : 'English'} · {modeLabel(interview.mode)} · {interview.roundPack ? interview.roundPack.replaceAll('_', ' ').toLowerCase() : 'round unspecified'} ·{' '}
                           {statusLabels[interview.status] ?? interview.status}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-semibold text-slate-950">
-                          {interview.score === null ? `${interview.answeredCount}/${interview.questionCount}` : `${interview.score}/100`}
+                          {interview.score === null ? `${interview.answeredCount}/${interview.questionCount}` : `${interview.roundPack === 'MIXED' ? 'Technical ' : ''}${interview.score}/100`}
                         </span>
                         <Link
                           className="button-quiet"

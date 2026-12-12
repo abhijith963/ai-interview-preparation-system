@@ -18,7 +18,7 @@ export function LandingPage() {
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-600">
             Build a focused preparation profile from your resume, select a software role,
-            complete adaptive text interviews, and review evidence-based progress.
+            practice text, voice, or video interviews, and review evidence-based progress.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link className="button-primary" to={PAGE_ROUTES.auth}>

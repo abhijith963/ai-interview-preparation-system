@@ -38,6 +38,7 @@ uploads/
 tmp/
 .tmp/
 .mongodb/
+.local-tts/
 
 # Local credentials and certificates
 *.key

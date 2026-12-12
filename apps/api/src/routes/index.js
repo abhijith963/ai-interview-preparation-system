@@ -10,7 +10,9 @@ import { healthRouter } from './health.routes.js';
 
 export const createApiRouter = ({
   aiGateway,
+  localSpeech,
   maximumAudioSizeBytes,
+  maximumConcurrentAudioUploads,
   maximumResumeSizeBytes,
 }) => {
   const router = Router();
@@ -22,7 +24,7 @@ export const createApiRouter = ({
   router.use('/roles', roleRouter);
   router.use(
     '/interviews',
-    createInterviewRouter({ aiGateway, maximumAudioSizeBytes }),
+    createInterviewRouter({ aiGateway, localSpeech, maximumAudioSizeBytes, maximumConcurrentAudioUploads }),
   );
   router.use('/', analyticsRouter);
 

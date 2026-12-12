@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local camera-analysis check</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/config.js" defer></script>
+  <script src="/check.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Local camera-analysis check</h1>
+    <p>This optional check runs the project's camera models on this computer. No video or images are recorded or uploaded. It does not use the microphone or Groq.</p>
+    <p>Press Start and allow camera access. Once the models are ready, face the camera for several seconds, turn your head, then briefly move out of view. Watch the counts below. They are rough estimates, not a judgment of you.</p>
+    <div class="buttons">
+      <button id="start" type="button">Start camera analysis</button>
+      <button id="stop" type="button" disabled>Stop and release camera</button>
+    </div>
+    <p id="status" role="status">Camera is off.</p>
+    <video id="preview" autoplay muted playsinline aria-label="Live camera preview"></video>
+    <p id="observations" aria-live="polite">No observations yet.</p>
+    <p>The counts stay on this page and disappear when you close it. A missed detection can make a head turn unavailable; this check does not establish accuracy or fairness.</p>
+  </main>
+</body>
+</html>

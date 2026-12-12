@@ -6,9 +6,10 @@ import { AppError } from '../../lib/app-error.js';
 import { deletePersistedUserSessions, destroySession } from '../../lib/session.js';
 import { requireAuth } from '../../middleware/require-auth.js';
 import { removeAllUserAnalytics } from '../analytics/analytics.service.js';
-import { deleteResumeForUser } from '../resumes/resume.service.js';
+import { deleteRemainingResumeFilesForUser, deleteResumeForUser } from '../resumes/resume.service.js';
 import { verifyUserPassword } from '../auth/auth.service.js';
 import { InterviewSession } from '../interviews/interview.model.js';
+import { InterviewConversation } from '../interviews/interview-conversation.model.js';
 import { toPublicUser } from './user.dto.js';
 import { User } from './user.model.js';
 
@@ -52,8 +53,11 @@ userRouter.delete('/', async (request, response) => {
 
   await verifyUserPassword(request.auth.user._id, password);
   await deleteResumeForUser(request.auth.user._id, { allowMissing: true });
+  await deleteRemainingResumeFilesForUser(request.auth.user._id);
+  await InterviewConversation.deleteMany({ userId: request.auth.user._id });
   await InterviewSession.deleteMany({ userId: request.auth.user._id });
   await removeAllUserAnalytics(request.auth.user._id);
+  await request.app.locals.rateLimiter.removeUser(request.auth.user._id);
   await deletePersistedUserSessions(request.auth.user._id);
   await User.deleteOne({ _id: request.auth.user._id });
   await destroySession(request);

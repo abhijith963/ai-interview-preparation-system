@@ -9,6 +9,7 @@ import { Competency } from '../src/modules/analytics/competency.model.js';
 import { ReadinessSnapshot } from '../src/modules/analytics/readiness-snapshot.model.js';
 import { recomputeRoleAnalytics } from '../src/modules/analytics/analytics.service.js';
 import { InterviewSession } from '../src/modules/interviews/interview.model.js';
+import { InterviewConversation } from '../src/modules/interviews/interview-conversation.model.js';
 import { User } from '../src/modules/users/user.model.js';
 import {
   clearTestDatabase,
@@ -60,6 +61,7 @@ const resultBreakdown = Object.fromEntries(
 const createCompletedSession = async ({
   completedAt,
   difficulty = 'MEDIUM',
+  mode = 'TEXT',
   roleId,
   score,
   skillId,
@@ -78,6 +80,7 @@ const createCompletedSession = async ({
     },
     currentDifficulty: difficulty,
     currentQuestionIndex: 0,
+    mode,
     items: [
       {
         answer: {
@@ -240,6 +243,7 @@ test('readiness and dashboard return evidence levels, trends, gaps, and determin
     await createCompletedSession({
       completedAt: `2026-08-2${index + 1}T10:00:00.000Z`,
       difficulty: index === 2 ? 'HARD' : 'MEDIUM',
+      mode: ['TEXT', 'VOICE', 'VIDEO'][index],
       roleId: 'backend-developer',
       score,
       skillId: 'runtime-concurrency',
@@ -263,7 +267,9 @@ test('readiness and dashboard return evidence levels, trends, gaps, and determin
     .get('/api/v1/dashboard?roleId=backend-developer')
     .expect(200);
   assert.equal(dashboard.body.data.performanceTrend.length, 3);
+  assert.deepEqual(dashboard.body.data.performanceTrend.map((item) => item.mode), ['TEXT', 'VOICE', 'VIDEO']);
   assert.equal(dashboard.body.data.recentInterviews.length, 3);
+  assert.deepEqual(new Set(dashboard.body.data.recentInterviews.map((item) => item.mode)), new Set(['TEXT', 'VOICE', 'VIDEO']));
   assert.ok(dashboard.body.data.recommendations.length);
   assert.equal(dashboard.body.data.competency.skills.length > 10, true);
   assert.equal(dashboard.body.data.targetRole.id, 'backend-developer');
@@ -280,6 +286,7 @@ test('history includes completed and incomplete sessions and deletion recomputes
   await register(otherUser, 'history-other@example.com');
   const first = await createCompletedSession({
     completedAt: '2026-08-20T10:00:00.000Z',
+    mode: 'VOICE',
     roleId: 'backend-developer',
     score: 20,
     skillId: 'runtime-concurrency',
@@ -303,6 +310,7 @@ test('history includes completed and incomplete sessions and deletion recomputes
     .get('/api/v1/interviews?page=1&pageSize=20')
     .expect(200);
   assert.equal(history.body.data.items.length, 3);
+  assert.equal(history.body.data.items.find(({ id }) => id === first._id.toString()).mode, 'VOICE');
   assert.equal(
     history.body.data.items.some(({ status }) => status === 'COMPLETED'),
     true,
@@ -337,4 +345,91 @@ test('history includes completed and incomplete sessions and deletion recomputes
   assert.equal(after.topicStatus, 'NEEDS_MORE_EVIDENCE');
   assert.equal(await ReadinessSnapshot.countDocuments({ userId: user._id }), 1);
   assert.equal(await InterviewSession.findById(first._id), null);
+});
+
+test('camera trends are role scoped, private to the owner, and removed with a session', async () => {
+  const testApp = app();
+  const owner = request.agent(testApp);
+  const other = request.agent(testApp);
+  const user = await register(owner, 'camera-owner@example.com');
+  await register(other, 'camera-other@example.com');
+  const stored = await createCompletedSession({
+    completedAt: '2026-08-20T10:00:00.000Z', roleId: 'backend-developer', score: 80,
+    mode: 'VIDEO', skillId: 'runtime-concurrency', technicalAccuracy: 4, userId: user._id,
+  });
+  stored.items[0].answer.videoMetrics = {
+    analysisVersion: 'camera-observations-v1', motionLevel: 0.2, sampleCount: 5,
+    faceSampleCount: 5, faceVisibleCount: 4, consentedAt: new Date(),
+  };
+  await stored.save();
+  const dashboard = await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200);
+  assert.equal(dashboard.body.data.videoTrend[0].summary.faceVisibleCount, 4);
+  assert.equal(dashboard.body.data.videoTrend[0].mode, 'VIDEO');
+  assert.equal(dashboard.body.data.videoTrend[0].roundPack, 'TECHNICAL');
+  assert.deepEqual((await owner.get('/api/v1/dashboard?roleId=frontend-developer').expect(200)).body.data.videoTrend, []);
+  assert.deepEqual((await other.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data.videoTrend, []);
+  await owner.delete(`/api/v1/interviews/${stored._id}`).send({ confirmation: 'DELETE' }).expect(200);
+  assert.deepEqual((await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data.videoTrend, []);
+});
+
+test('camera history orders completed and ended-early sessions and excludes active interviews', async () => {
+  const owner = request.agent(app());
+  const user = await register(owner, 'camera-history-order@example.com');
+  const createWithCamera = async (completedAt) => {
+    const session = await createCompletedSession({ completedAt, roleId: 'backend-developer', score: 80, mode: 'VIDEO', skillId: 'runtime-concurrency', technicalAccuracy: 4, userId: user._id });
+    session.items[0].answer.videoMetrics = { analysisVersion: 'frame-motion-v1', motionLevel: 0.2, sampleCount: 4, consentedAt: new Date(completedAt) };
+    await session.save();
+    return session;
+  };
+  const completed = await createWithCamera('2026-08-20T10:00:00.000Z');
+  const early = await createWithCamera('2026-08-21T10:00:00.000Z');
+  early.status = 'ENDED_EARLY';
+  early.endedEarlyAt = new Date('2026-08-22T10:00:00.000Z');
+  early.completedAt = null;
+  early.result.isComplete = false;
+  await early.save();
+  const active = await createWithCamera('2026-08-23T10:00:00.000Z');
+  active.status = 'AWAITING_ANSWER';
+  active.completedAt = null;
+  active.result = null;
+  await active.save();
+  const history = (await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data.videoTrend;
+  assert.deepEqual(history.map(({ id }) => id), [completed._id.toString(), early._id.toString()]);
+  assert.deepEqual(history.map(({ status }) => status), ['COMPLETED', 'ENDED_EARLY']);
+  assert.equal(new Date(history[1].completedAt).toISOString(), '2026-08-22T10:00:00.000Z');
+});
+
+test('incomplete legacy camera measurements remain unavailable in dashboard and report', async () => {
+  const owner = request.agent(app());
+  const user = await register(owner, 'legacy-camera@example.com');
+  const session = await createCompletedSession({
+    completedAt: '2026-08-20T10:00:00.000Z', roleId: 'backend-developer', score: 80,
+    mode: 'VIDEO', skillId: 'runtime-concurrency', technicalAccuracy: 4, userId: user._id,
+  });
+  // Bypass current validation to represent an incomplete historic document.
+  await InterviewSession.collection.updateOne({ _id: session._id }, { $set: { 'items.0.answer.videoMetrics': { analysisVersion: 'camera-observations-v1', sampleCount: 5, faceSampleCount: 4 } } });
+  const dashboard = (await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data;
+  assert.equal(dashboard.videoTrend[0].summary.motionLevel, null);
+  assert.equal(dashboard.videoTrend[0].summary.sampleCount, 0);
+  assert.equal(dashboard.videoTrend[0].summary.faceSampleCount, 0);
+  const report = (await owner.get(`/api/v1/interviews/${session._id}/report`).expect(200)).body.data.report;
+  assert.equal(report.videoSummary.motionLevel, null);
+  assert.equal(report.videoSummary.lookingAwaySeconds, null);
+  assert.equal(report.result.overallSessionScore, 80);
+});
+
+test('camera trends include only consented submitted conversation turns and stay owner scoped', async () => {
+  const testApp = app();
+  const owner = request.agent(testApp);
+  const other = request.agent(testApp);
+  const user = await register(owner, 'conversation-camera-owner@example.com');
+  await register(other, 'conversation-camera-other@example.com');
+  const stored = await createCompletedSession({ completedAt: '2026-08-20T10:00:00.000Z', roleId: 'backend-developer', score: 80, skillId: 'runtime-concurrency', technicalAccuracy: 4, userId: user._id });
+  await InterviewConversation.create({ userId: user._id, interviewId: stored._id, questionId: stored.items[0]._id, status: 'READY_TO_COMMIT', turns: [{ answerText: 'My recorded example.', idempotencyKey: 'recorded-turn-key', completedAt: new Date(), decision: 'ACCEPT_AND_SCORE', interviewerText: null, media: { source: 'VOICE_TRANSCRIPT', durationMs: 4000, videoAnalysisConsent: true, videoMetrics: { analysisVersion: 'frame-motion-v1', sampleCount: 4, motionLevel: 0.2 } } }] });
+  const dashboard = await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200);
+  assert.equal(dashboard.body.data.videoTrend[0].summary.answerCount, 1);
+  assert.equal(dashboard.body.data.videoTrend[0].summary.sampleCount, 4);
+  assert.deepEqual((await other.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data.videoTrend, []);
+  await owner.delete(`/api/v1/interviews/${stored._id}`).send({ confirmation: 'DELETE' }).expect(200);
+  assert.deepEqual((await owner.get('/api/v1/dashboard?roleId=backend-developer').expect(200)).body.data.videoTrend, []);
 });

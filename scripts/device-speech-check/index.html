@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local question voice check</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/check.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Check your browser's question voice</h1>
+      <p>This test uses a fixed sample sentence and your browser's built-in speech voice. It does not use your microphone, camera, interview data, or Groq.</p>
+      <p>Turn on your speakers or headphones, then press Play sample. The browser may take a few seconds to start speaking.</p>
+      <div class="buttons">
+        <button id="play" type="button">Play sample</button>
+        <button id="stop" type="button" disabled>Stop sample</button>
+      </div>
+      <p id="status" role="status">Ready to test.</p>
+      <p>If the browser says playback started but you hear nothing, check your volume, output device and browser sound settings. Hearing the sample is not a test of Groq playback or the interview app.</p>
+    </main>
+  </body>
+</html>

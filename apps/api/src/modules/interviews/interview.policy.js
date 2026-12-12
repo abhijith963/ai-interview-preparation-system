@@ -8,14 +8,15 @@ import {
 
 const resumeQuestionPositions = new Set([1, 4, 7, 10]);
 const prohibitedInferenceTerms =
-  /\b(psycholog(?:y|ical)|emotion(?:al)?|personality|honest(?:y)?|dishonest|deception|body language|voice confidence|lying|liar|fraud(?:ulent)?)\b/i;
+  /\b(psycholog(?:y|ical)|emotion(?:al)?|personality|honest(?:y)?|dishonest|deception|body language|voice confidence|lying|liar|fraud(?:ulent)?)\b|मनोवैज्ञानिक|भावनात्मक|व्यक्तित्व|ईमानदारी|बेईमान|झूठ/iu;
 const prohibitedPersonalQuestion =
   /\b(your age|your religion|your caste|your gender|marital status|home address|phone number)\b/i;
 
 const normalizeQuestion = (text) =>
   text
+    .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^a-z0-9+#.\s]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}+#.\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -94,6 +95,9 @@ export const validateGeneratedQuestion = ({ context, output }) => {
   const parsed = questionOutputSchema.safeParse(output);
   if (!parsed.success) invalidOutput('The question provider returned an invalid response.');
   const question = parsed.data;
+  if (context.language === 'hi' && !/\p{Script=Devanagari}/u.test(question.questionText)) {
+    invalidOutput('The generated question did not use the selected language.');
+  }
   const allowedSkills = new Set(
     context.role.categories.flatMap((category) => category.skills),
   );
@@ -144,6 +148,10 @@ export const validateEvaluation = ({ context, output }) => {
   const parsed = evaluationOutputSchema.safeParse(output);
   if (!parsed.success) invalidOutput('The evaluation provider returned an invalid response.');
   const evaluation = parsed.data;
+  const descriptiveText = [...Object.values(evaluation.dimensionEvidence), ...evaluation.strengths, ...evaluation.missingOrIncorrectPoints, ...evaluation.improvementAdvice, ...(evaluation.resumeConsistency.explanation ? [evaluation.resumeConsistency.explanation] : [])];
+  if (context.language === 'hi' && descriptiveText.some((text) => !/\p{Script=Devanagari}/u.test(text))) {
+    invalidOutput('The evaluation did not use the selected language.');
+  }
   const allowedSecondarySkills = new Set(context.question.secondarySkillIds);
 
   if (
@@ -192,6 +200,8 @@ export const validateEvaluation = ({ context, output }) => {
 
 export const buildQuestionContext = ({ interview, role, target }) => ({
   difficulty: interview.currentDifficulty,
+  language: interview.language ?? 'en',
+  practiceStyle: interview.practiceStyle ?? 'NEUTRAL',
   difficultyDescription: ADAPTIVE_CONFIG.descriptions[interview.currentDifficulty],
   position: interview.items.length + 1,
   previousQuestions: interview.items.map(({ _id, questionText, primarySkillId }) => ({

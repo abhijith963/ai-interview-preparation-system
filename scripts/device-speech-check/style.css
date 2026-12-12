@@ -1,0 +1,6 @@
+body { margin: 0; background: #f1f5f9; color: #0f172a; font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 42rem; margin: 2rem auto; padding: 1.5rem; background: white; border-radius: 1rem; }
+button { padding: .7rem 1rem; margin: .25rem; border: 1px solid #475569; border-radius: .5rem; color: #0f172a; background: white; font: inherit; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible { outline: 3px solid #4338ca; outline-offset: 3px; }
+#status { font-weight: 600; }

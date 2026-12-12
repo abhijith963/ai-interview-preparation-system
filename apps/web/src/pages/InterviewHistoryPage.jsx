@@ -27,16 +27,24 @@ export function InterviewHistoryPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
     let active = true;
     apiRequest(`/interviews?page=${page}&pageSize=20`)
       .then((data) => {
-        if (active) setHistory(data);
+        if (active) {
+          setHistory(data);
+          setError('');
+        }
       })
       .catch((requestError) => {
-        if (active) setError(requestError.message);
+        if (active) {
+          // Do not display stale entries from an earlier page or a deleted item.
+          setHistory(null);
+          setError(requestError.message);
+        }
       })
       .finally(() => {
         if (active) setIsLoading(false);
@@ -44,7 +52,7 @@ export function InterviewHistoryPage() {
     return () => {
       active = false;
     };
-  }, [page]);
+  }, [page, refreshVersion]);
 
   const changePage = (nextPage) => {
     setError('');
@@ -57,7 +65,7 @@ export function InterviewHistoryPage() {
       interview.completedAt ?? interview.startedAt ?? interview.createdAt,
     );
     const recalculationWarning =
-      interview.status === 'COMPLETED'
+      interview.status === 'COMPLETED' && (!interview.roundPack || interview.roundPack === 'TECHNICAL') && (!interview.language || interview.language === 'en')
         ? ` Deleting it will recalculate ${interview.role.label} competency and readiness from the remaining completed interviews.`
         : '';
     if (
@@ -76,14 +84,13 @@ export function InterviewHistoryPage() {
         body: { confirmation: 'DELETE' },
         method: 'DELETE',
       });
-      setHistory((current) => ({
-        ...current,
-        items: current.items.filter(({ id }) => id !== interview.id),
-        pagination: {
-          ...current.pagination,
-          totalItems: Math.max(0, current.pagination.totalItems - 1),
-        },
-      }));
+      // Re-fetch to fill the page from later results and update the page count.
+      // If the last item on the last page was deleted, move back first.
+      const totalAfterDeletion = Math.max(0, history.pagination.totalItems - 1);
+      const lastPage = Math.max(1, Math.ceil(totalAfterDeletion / history.pagination.pageSize));
+      setIsLoading(true);
+      if (page > lastPage) setPage(lastPage);
+      else setRefreshVersion((version) => version + 1);
       setSuccess(
         data.recalculated
           ? `Interview deleted. ${data.role.label} competency and readiness were recalculated.`
@@ -112,6 +119,11 @@ export function InterviewHistoryPage() {
       </section>
 
       {error ? <StatusMessage tone="error">{error}</StatusMessage> : null}
+      {error && !history && !isLoading ? <button className="button-secondary" onClick={() => {
+        setError('');
+        setIsLoading(true);
+        setRefreshVersion((version) => version + 1);
+      }} type="button">Retry loading history</button> : null}
       {success ? <StatusMessage tone="success">{success}</StatusMessage> : null}
       {isLoading ? <LoadingPanel label="Loading interview history…" /> : null}
 
@@ -138,12 +150,12 @@ export function InterviewHistoryPage() {
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-slate-500">
-                    {formatDate(interview.completedAt ?? interview.startedAt ?? interview.createdAt)}
+                    {formatDate(interview.completedAt ?? interview.startedAt ?? interview.createdAt)}{interview.language === 'hi' ? ' · Hindi' : ''} · {['TEXT', 'VOICE', 'VIDEO'].includes(interview.mode) ? interview.mode.toLowerCase() : 'mode unspecified'} · {interview.roundPack ? interview.roundPack.replaceAll('_', ' ').toLowerCase() : 'round unspecified'}
                   </p>
                   <p className="mt-3 text-sm text-slate-600">
                     {interview.score === null
                       ? `${interview.answeredCount} of ${interview.questionCount} answers evaluated`
-                      : `Session score ${interview.score}/100`}
+                      : `${interview.roundPack === 'MIXED' ? 'Technical' : 'Session'} score ${interview.score}/100`}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3">

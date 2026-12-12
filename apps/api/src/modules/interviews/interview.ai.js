@@ -11,29 +11,22 @@ export class AiGatewayError extends Error {
   }
 }
 
-export const createUnavailableAiGateway = () =>
+export const createUnavailableAiGateway = ({ disabled = false } = {}) => {
+  const unavailable = async () => {
+    throw new AiGatewayError(disabled ? 'AI_PROVIDER_DISABLED' : 'AI_NOT_CONFIGURED', disabled ? 'AI provider calls are disabled by the server operator.' : 'The AI interview provider is not configured.');
+  };
+  return (
   Object.freeze({
     model: 'unconfigured',
     promptVersions: Object.freeze({
       evaluation: EVALUATION_PROMPT_VERSION,
       question: QUESTION_PROMPT_VERSION,
     }),
-    async evaluateAnswer() {
-      throw new AiGatewayError(
-        'AI_NOT_CONFIGURED',
-        'The AI interview provider is not configured.',
-      );
-    },
-    async generateQuestion() {
-      throw new AiGatewayError(
-        'AI_NOT_CONFIGURED',
-        'The AI interview provider is not configured.',
-      );
-    },
-    async transcribeAudio() {
-      throw new AiGatewayError(
-        'AI_NOT_CONFIGURED',
-        'The AI transcription provider is not configured.',
-      );
-    },
-  });
+    evaluateAnswer: unavailable,
+    evaluateStarAnswer: unavailable,
+    generateQuestion: unavailable,
+    generateInterviewerTurn: unavailable,
+    synthesizeSpeech: unavailable,
+    transcribeAudio: unavailable,
+  }));
+};

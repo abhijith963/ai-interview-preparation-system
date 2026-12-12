@@ -14,9 +14,10 @@
     "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @ai-interview/api\" \"npm run dev -w @ai-interview/web\"",
     "dev:api": "npm run dev -w @ai-interview/api",
     "dev:web": "npm run dev -w @ai-interview/web",
+    "demo": "node --env-file=apps/api/.env scripts/start-preserved-demo.mjs",
     "build": "npm run build -w @ai-interview/web",
     "lint": "eslint .",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && node --test scripts/verify-video-assets.test.mjs scripts/head-pose-evaluation-core.test.mjs scripts/preserved-demo-ownership.test.mjs",
     "check": "npm run lint && npm run test && npm run build"
   },
   "devDependencies": {

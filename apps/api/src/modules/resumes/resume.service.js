@@ -23,7 +23,17 @@ const uploadFile = ({ buffer, filename, metadata }) =>
   });
 
 const deleteFile = async (fileId) => {
-  await getBucket().delete(fileId);
+  try {
+    await getBucket().delete(fileId);
+  } catch (error) {
+    // An earlier attempt may have removed the file record before failing to
+    // remove chunks or resume metadata. Retry the remaining cleanup only if
+    // the file really is absent; database errors must still fail closed.
+    const db = mongoose.connection.db;
+    const file = await db.collection('resumes.files').findOne({ _id: fileId }, { projection: { _id: 1 } });
+    if (file) throw error;
+    await db.collection('resumes.chunks').deleteMany({ files_id: fileId });
+  }
 };
 
 export const getResumeForUser = async (userId) => Resume.findOne({ userId });
@@ -96,4 +106,12 @@ export const deleteResumeForUser = async (userId, { allowMissing = false } = {})
   await deleteFile(resume.gridFsFileId);
   await Resume.deleteOne({ _id: resume._id });
   return true;
+};
+
+// Replacements can leave older GridFS files behind if their cleanup failed.
+// Only files bearing this account's ownership metadata are eligible.
+export const deleteRemainingResumeFilesForUser = async (userId) => {
+  const files = mongoose.connection.db.collection('resumes.files');
+  const cursor = files.find({ 'metadata.userId': userId.toString() }, { projection: { _id: 1 } });
+  for await (const file of cursor) await deleteFile(file._id);
 };
